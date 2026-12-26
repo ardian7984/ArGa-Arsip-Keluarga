@@ -1,0 +1,62 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Siapkan Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Siapkan Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
+
+      - name: Siapkan Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Salin aset web ke APK
+        run: |
+          mkdir -p android/app/src/main/assets/www/icons
+          cp index.html app.js styles.css sw.js manifest.webmanifest android/app/src/main/assets/www/
+          cp icons/icon.svg icons/icon-maskable.svg android/app/src/main/assets/www/icons/
+
+      - name: Build APK debug
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Unggah artefak
+        uses: actions/upload-artifact@v4
+        with:
+          name: arga-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publikasikan rilis APK terbaru
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-terbaru
+          name: ArGa - APK terbaru
+          body: |
+            APK debug ArGa - Arsip Keluarga, dibangun otomatis dari commit terbaru.
+
+            Unduh di bawah ini lalu pasang di HP Android (izinkan pemasangan dari sumber tidak dikenal bila diminta).
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          overwrite_files: true
+          make_latest: true
+          fail_on_unmatched_files: true

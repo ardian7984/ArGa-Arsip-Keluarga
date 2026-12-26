@@ -1,0 +1,27 @@
+{
+  "name": "ArGa - Arsip Keluarga",
+  "short_name": "ArGa",
+  "description": "Arsip dokumen keluarga: cari, kelola, dan pantau dokumen penting keluarga Anda.",
+  "lang": "id",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e9eff9",
+  "theme_color": "#e9eff9",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
