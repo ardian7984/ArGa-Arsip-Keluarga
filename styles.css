@@ -1955,6 +1955,73 @@ html[data-theme="dark"] .detail-preview {
   background: #fff;
 }
 
+/* Sinkronisasi Google Drive */
+
+.drive-card {
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--bg);
+  box-shadow: inset 4px 4px 9px var(--shadow-dark), inset -4px -4px 9px var(--shadow-light);
+}
+
+.drive-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.drive-icon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  color: var(--primary);
+  background: var(--card);
+  box-shadow: 3px 3px 7px var(--shadow-dark), -3px -3px 7px var(--shadow-light);
+}
+
+.drive-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.drive-text strong {
+  display: block;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.drive-text p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.drive-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.drive-actions .btn {
+  padding: 11px 10px;
+  font-size: 13px;
+}
+
+#drive-signin {
+  grid-column: 1 / -1;
+}
+
+.drive-card .settings-status,
+.drive-card .form-error {
+  margin: 10px 0 0;
+}
+
 /* Share reminder */
 
 .reminder-format-field {

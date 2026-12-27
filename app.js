@@ -6,6 +6,15 @@ const PROFILE_KEY = 'arga.profile.v1';
 const THEME_KEY = 'arga.theme.v1';
 const REMIND_FORMAT_KEY = 'arga.remindformat.v1';
 const REMINDER_KEY = 'arga.reminder.v1';
+const TOMBSTONES_KEY = 'arga.tombstones.v1';
+const DRIVE_TOKEN_KEY = 'arga.drive.token.v1';
+const DRIVE_SYNC_KEY = 'arga.drive.sync.v1';
+const DRIVE_CLIENT_ID = '665128095484-ujo37kpnm97squ83vsg44070n67fl4tt.apps.googleusercontent.com';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const DRIVE_FOLDER_NAME = 'ArGa - Arsip Keluarga';
+const DRIVE_FILE_NAME = 'arga-arsip.json';
+const DRIVE_AUTH_PAGE = 'https://ardian7984.github.io/ArGa-Arsip-Keluarga/drive-auth.html';
+const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const SEARCH_FP_KEY = 'arga.search.v1.fp';
 const DEFAULT_NAME = 'Aditya Frilly Hermawan';
 const FILE_DB = 'arga-files';
@@ -365,8 +374,36 @@ function querySearchIndex({ tokens, category, sort }) {
   });
 }
 
-async function replaceDocs(nextDocs) {
-  docs = nextDocs;
+function stripUpdatedAt(doc) {
+  const copy = { ...doc };
+  delete copy.updatedAt;
+  return JSON.stringify(copy);
+}
+
+function recordTombstones(ids) {
+  if (!Array.isArray(ids) || !ids.length) return;
+  const now = Date.now();
+  const list = loadTombstones().filter((item) => !ids.includes(item.id));
+  for (const id of ids) list.push({ id, ts: now });
+  saveTombstones(list);
+}
+
+async function replaceDocs(nextDocs, options = {}) {
+  let next = nextDocs;
+  if (!options.fromSync) {
+    const nowIso = new Date().toISOString();
+    const previous = new Map(docs.map((doc) => [doc.id, doc]));
+    next = nextDocs.map((doc) => {
+      const prev = previous.get(doc.id);
+      if (!prev) return { ...doc, updatedAt: nowIso };
+      if (stripUpdatedAt(prev) !== stripUpdatedAt(doc)) return { ...doc, updatedAt: nowIso };
+      return doc;
+    });
+    const nextIds = new Set(next.map((doc) => doc.id));
+    const removed = docs.filter((doc) => !nextIds.has(doc.id)).map((doc) => doc.id);
+    if (removed.length) recordTombstones(removed);
+  }
+  docs = next;
   saveJSON(DOCS_KEY, docs);
   await syncSearchIndex();
 }
@@ -3086,7 +3123,9 @@ confirmReplaceYes.addEventListener('click', async () => {
   for (const removedId of removedAttachments) await deleteAttachmentBlob(removedId);
   for (const item of newAttachments) await saveFileBlob(attachmentBlobId(item.id), item.file).catch(() => {});
 
-  const finalDocs = nextDocs.map((doc) => (doc.id === docId ? { ...doc, type: isPdf ? 'pdf' : 'image' } : doc));
+  const finalDocs = nextDocs.map((doc) => (
+    doc.id === docId ? { ...doc, type: isPdf ? 'pdf' : 'image', updatedAt: new Date().toISOString() } : doc
+  ));
 
   addDialog.close();
   await replaceDocs(finalDocs);
@@ -3301,6 +3340,7 @@ settingsBtn.addEventListener('click', () => {
   settingsStatus.textContent = '';
   refreshThemeUi();
   applyRemindFormatUi();
+  refreshDriveUi();
   settingsDialog.showModal();
 });
 settingsClose.addEventListener('click', () => settingsDialog.close());
@@ -3441,6 +3481,473 @@ shareBtn.addEventListener('click', async () => {
     : 'Berbagi tidak didukung browser ini. Ringkasan: ' + text;
 });
 
+/* Sinkronisasi Google Drive */
+
+const driveSigninBtn = document.getElementById('drive-signin');
+const driveSyncBtn = document.getElementById('drive-sync');
+const driveSignoutBtn = document.getElementById('drive-signout');
+const driveStatus = document.getElementById('drive-status');
+const driveError = document.getElementById('drive-error');
+const driveMessage = document.getElementById('drive-message');
+
+let gisScriptPromise = null;
+let driveSyncBusy = false;
+let driveAuthResolve = null;
+let driveAuthReject = null;
+
+function loadDriveToken() {
+  const stored = loadJSON(DRIVE_TOKEN_KEY, null);
+  if (!stored || typeof stored !== 'object' || typeof stored.accessToken !== 'string' || !stored.accessToken) return null;
+  const expiresAt = Number(stored.expiresAt);
+  if (!Number.isFinite(expiresAt)) return null;
+  return { accessToken: stored.accessToken, expiresAt };
+}
+
+function saveDriveToken(session) {
+  if (!session) {
+    localStorage.removeItem(DRIVE_TOKEN_KEY);
+    return;
+  }
+  saveJSON(DRIVE_TOKEN_KEY, session);
+}
+
+function loadDriveSyncInfo() {
+  const stored = loadJSON(DRIVE_SYNC_KEY, null);
+  if (!stored || typeof stored !== 'object' || !Number.isFinite(Number(stored.at))) return null;
+  return { at: Number(stored.at), docs: Number(stored.docs) || 0, files: Number(stored.files) || 0 };
+}
+
+function formatDriveSyncTime(ts) {
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return '';
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${formatDateText(date)} ${hours}.${minutes}`;
+}
+
+function setDriveError(message) {
+  if (!driveError) return;
+  if (!message) {
+    driveError.hidden = true;
+    driveError.textContent = '';
+    return;
+  }
+  driveError.textContent = message;
+  driveError.hidden = false;
+}
+
+function refreshDriveUi() {
+  if (!driveStatus || !driveSigninBtn) return;
+  const session = loadDriveToken();
+  const active = Boolean(session) && session.expiresAt > Date.now() + 5000;
+  const info = loadDriveSyncInfo();
+  const lastText = info
+    ? `Terakhir sinkron ${formatDriveSyncTime(info.at)} (${info.docs} dokumen, ${info.files} berkas).`
+    : 'Belum pernah sinkron dari perangkat ini.';
+  if (active) {
+    driveStatus.textContent = `Tersambung ke Google Drive. Folder: ${DRIVE_FOLDER_NAME}. ${lastText}`;
+  } else if (session) {
+    driveStatus.textContent = `Sesi Google sudah berakhir. Tekan Masuk dengan Google untuk menyambung ulang. ${lastText}`;
+  } else {
+    driveStatus.textContent = `Belum tersambung. Masuk dengan Google untuk menyimpan arsip ke folder ${DRIVE_FOLDER_NAME} di Drive Anda. ${lastText}`;
+  }
+  driveSigninBtn.hidden = active;
+  driveSyncBtn.hidden = !active;
+  driveSignoutBtn.hidden = !session;
+  driveSigninBtn.disabled = driveSyncBusy;
+  driveSyncBtn.disabled = driveSyncBusy;
+  driveSyncBtn.textContent = driveSyncBusy ? 'Menyinkronkan...' : 'Sinkronkan sekarang';
+}
+
+function normalizeTombstones(list) {
+  if (!Array.isArray(list)) return [];
+  const map = new Map();
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) continue;
+    const ts = Number(item.ts);
+    if (!Number.isFinite(ts) || ts <= 0) continue;
+    if (!map.has(item.id) || map.get(item.id) < ts) map.set(item.id, ts);
+  }
+  return [...map.entries()].map(([id, ts]) => ({ id, ts }));
+}
+
+function loadTombstones() {
+  return normalizeTombstones(loadJSON(TOMBSTONES_KEY, []));
+}
+
+function saveTombstones(list) {
+  const cutoff = Date.now() - 180 * 24 * 60 * 60 * 1000;
+  const pruned = normalizeTombstones(list).filter((item) => item.ts >= cutoff);
+  saveJSON(TOMBSTONES_KEY, pruned);
+  return pruned;
+}
+
+function mergeTombstones(...lists) {
+  return normalizeTombstones(lists.flat());
+}
+
+function docSyncTs(doc) {
+  if (!doc) return 0;
+  const updated = doc.updatedAt ? Date.parse(doc.updatedAt) : NaN;
+  if (Number.isFinite(updated)) return updated;
+  const created = doc.createdAt ? Date.parse(doc.createdAt) : NaN;
+  return Number.isFinite(created) ? created : 0;
+}
+
+function sanitizeSyncedDoc(doc) {
+  if (!doc || typeof doc !== 'object') return null;
+  if (typeof doc.id !== 'string' || !doc.id.trim()) return null;
+  if (typeof doc.name !== 'string' || !doc.name.trim()) return null;
+  if (!CATEGORY_MAP[doc.category]) return null;
+  const createdAt = typeof doc.createdAt === 'string' ? doc.createdAt : new Date().toISOString();
+  return {
+    id: doc.id,
+    name: String(doc.name).trim().slice(0, 60),
+    owner: typeof doc.owner === 'string' && doc.owner.trim() ? doc.owner.trim() : profile.name,
+    category: doc.category,
+    type: doc.type === 'pdf' ? 'pdf' : 'image',
+    tags: Array.isArray(doc.tags) ? doc.tags.filter((tag) => typeof tag === 'string').slice(0, 8) : [],
+    note: typeof doc.note === 'string' ? doc.note.slice(0, 300) : '',
+    createdAt,
+    updatedAt: typeof doc.updatedAt === 'string' ? doc.updatedAt : createdAt,
+    expiresAt: typeof doc.expiresAt === 'string' && parseDateOnly(doc.expiresAt) ? doc.expiresAt : null,
+    annualDate: typeof doc.annualDate === 'string' && annualParts(doc.annualDate) ? doc.annualDate : null,
+    attachments: normalizeAttachments(doc.attachments),
+  };
+}
+
+function driveAuthErrorMessage(error) {
+  const code = error && error.message ? String(error.message) : '';
+  if (code === 'popup_closed' || code === 'popup_failed_to_open') return 'Jendela masuk Google ditutup sebelum selesai. Coba lagi.';
+  if (code === 'auth-timeout') return 'Waktu masuk Google habis. Coba lagi.';
+  if (code === 'access_denied') return 'Izin Google Drive ditolak. Aplikasi memerlukan izin Drive untuk menyimpan arsip.';
+  if (code === 'auth-expired') return 'Sesi Google sudah berakhir. Tekan Masuk dengan Google untuk menyambung ulang.';
+  if (code === 'android-bridge') return 'Login Google tidak tersedia di aplikasi Android ini.';
+  if (code.startsWith('drive-')) return `Google Drive menolak permintaan. Pastikan Google Drive API sudah aktif dan akun Anda terdaftar sebagai test user. (${code.slice(0, 120)})`;
+  return 'Gagal masuk dengan Google. Periksa koneksi internet lalu coba lagi.';
+}
+
+function loadGisScript() {
+  if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve();
+  if (!gisScriptPromise) {
+    gisScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = GIS_SCRIPT_URL;
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error('gis-load-failed'));
+      document.head.appendChild(script);
+    }).catch((error) => {
+      gisScriptPromise = null;
+      throw error;
+    });
+  }
+  return gisScriptPromise;
+}
+
+async function requestDriveTokenWeb() {
+  await loadGisScript();
+  return new Promise((resolve, reject) => {
+    try {
+      const client = window.google.accounts.oauth2.initTokenClient({
+        client_id: DRIVE_CLIENT_ID,
+        scope: DRIVE_SCOPE,
+        callback: (response) => {
+          if (!response || response.error || !response.access_token) {
+            reject(new Error((response && response.error) || 'auth-gagal'));
+            return;
+          }
+          const expiresIn = Number(response.expires_in) || 3600;
+          const session = { accessToken: response.access_token, expiresAt: Date.now() + expiresIn * 1000 };
+          saveDriveToken(session);
+          resolve(session);
+        },
+        error_callback: (error) => {
+          reject(new Error(error && error.type ? error.type : 'auth-gagal'));
+        },
+      });
+      client.requestAccessToken({ prompt: '' });
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function driveAuthPageUrl() {
+  return `${DRIVE_AUTH_PAGE}?client_id=${encodeURIComponent(DRIVE_CLIENT_ID)}&scope=${encodeURIComponent(DRIVE_SCOPE)}`;
+}
+
+function requestDriveTokenAndroid() {
+  return new Promise((resolve, reject) => {
+    if (!window.ArGaAndroid || typeof window.ArGaAndroid.startGoogleAuth !== 'function') {
+      reject(new Error('android-bridge'));
+      return;
+    }
+    driveAuthResolve = resolve;
+    driveAuthReject = reject;
+    window.ArGaAndroid.startGoogleAuth(driveAuthPageUrl());
+    setTimeout(() => {
+      if (driveAuthReject === reject) {
+        driveAuthResolve = null;
+        driveAuthReject = null;
+        reject(new Error('auth-timeout'));
+      }
+    }, 5 * 60 * 1000);
+  });
+}
+
+window.__argaReceiveDriveToken = (payload) => {
+  const token = payload && typeof payload.accessToken === 'string' ? payload.accessToken : '';
+  if (!token) {
+    const reject = driveAuthReject;
+    driveAuthResolve = null;
+    driveAuthReject = null;
+    if (reject) reject(new Error('auth-gagal'));
+    return;
+  }
+  const expiresIn = Number(payload.expiresIn);
+  const seconds = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600;
+  const session = { accessToken: token, expiresAt: Date.now() + seconds * 1000 };
+  saveDriveToken(session);
+  const resolve = driveAuthResolve;
+  driveAuthResolve = null;
+  driveAuthReject = null;
+  if (resolve) {
+    resolve(session);
+    return;
+  }
+  refreshDriveUi();
+  if (driveMessage) driveMessage.textContent = 'Masuk dengan Google berhasil. Tekan Sinkronkan sekarang.';
+};
+
+async function driveRequest(url, options = {}) {
+  const session = loadDriveToken();
+  if (!session || session.expiresAt <= Date.now() + 5000) throw new Error('auth-expired');
+  const headers = Object.assign({}, options.headers || {}, { Authorization: `Bearer ${session.accessToken}` });
+  const response = await fetch(url, {
+    method: options.method || 'GET',
+    headers,
+    body: options.body,
+  });
+  if (response.status === 401) {
+    saveDriveToken(null);
+    throw new Error('auth-expired');
+  }
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    let detail = text.slice(0, 160);
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.error && parsed.error.message) detail = parsed.error.message;
+    } catch (error) {
+      // pakai potongan teks apa adanya
+    }
+    throw new Error(`drive-${response.status}: ${detail}`);
+  }
+  return response;
+}
+
+async function ensureDriveFolder() {
+  const safeName = DRIVE_FOLDER_NAME.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const query = `name='${safeName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+  const response = await driveRequest(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name)&spaces=drive&pageSize=10`);
+  const data = await response.json();
+  const existing = Array.isArray(data.files) ? data.files.find((file) => file.name === DRIVE_FOLDER_NAME) : null;
+  if (existing) return existing.id;
+  const created = await driveRequest('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' }),
+  });
+  const createdData = await created.json();
+  return createdData.id;
+}
+
+async function findDriveArchive(folderId) {
+  const query = `name='${DRIVE_FILE_NAME}' and '${folderId}' in parents and trashed=false`;
+  const response = await driveRequest(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,modifiedTime)&spaces=drive&pageSize=10`);
+  const data = await response.json();
+  if (!Array.isArray(data.files) || !data.files.length) return null;
+  return data.files[0];
+}
+
+async function uploadDriveArchive(folderId, fileId, payload) {
+  const boundary = `arga${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  const metadata = fileId
+    ? { name: DRIVE_FILE_NAME }
+    : { name: DRIVE_FILE_NAME, parents: [folderId], mimeType: 'application/json' };
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+    `--${boundary}\r\nContent-Type: application/json\r\n\r\n`,
+    JSON.stringify(payload),
+    `\r\n--${boundary}--\r\n`,
+  ], { type: `multipart/related; boundary=${boundary}` });
+  const url = fileId
+    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=multipart&fields=id`
+    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
+  const response = await driveRequest(url, {
+    method: fileId ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': body.type },
+    body,
+  });
+  const data = await response.json();
+  return data.id;
+}
+
+async function performDriveSync() {
+  const folderId = await ensureDriveFolder();
+  const remoteFile = await findDriveArchive(folderId);
+  let remote = null;
+  if (remoteFile) {
+    const response = await driveRequest(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(remoteFile.id)}?alt=media`);
+    const data = await response.json().catch(() => null);
+    if (data && validateBackup(data) === '') remote = data;
+  }
+
+  const tombstones = mergeTombstones(loadTombstones(), remote && remote.tombstones);
+  const tombMap = new Map(tombstones.map((item) => [item.id, item.ts]));
+
+  const merged = new Map();
+  for (const doc of docs) merged.set(doc.id, { doc, source: 'local' });
+  const remoteDocs = remote && Array.isArray(remote.docs) ? remote.docs : [];
+  for (const raw of remoteDocs) {
+    const doc = sanitizeSyncedDoc(raw);
+    if (!doc) continue;
+    const existing = merged.get(doc.id);
+    if (!existing || docSyncTs(doc) > docSyncTs(existing.doc)) merged.set(doc.id, { doc, source: 'remote' });
+  }
+  const surviving = [...merged.values()].filter(({ doc }) => {
+    const tomb = tombMap.get(doc.id);
+    return !(tomb && tomb >= docSyncTs(doc));
+  });
+
+  const localFiles = await readAllFiles().catch(() => new Map());
+  const remoteFiles = remote && remote.files && typeof remote.files === 'object' ? remote.files : {};
+  const needed = new Set();
+  const keySource = new Map();
+  for (const { doc, source } of surviving) {
+    needed.add(doc.id);
+    keySource.set(doc.id, source);
+    for (const att of attachmentsOf(doc)) {
+      const key = attachmentBlobId(att.id);
+      needed.add(key);
+      keySource.set(key, source);
+    }
+  }
+  const mergedFiles = new Map();
+  let downloaded = 0;
+  for (const key of needed) {
+    const localBlob = localFiles.get(key);
+    const preferRemote = keySource.get(key) === 'remote';
+    const rawData = remoteFiles[key];
+    const remoteBlob = !preferRemote || typeof rawData !== 'string' || !rawData.startsWith('data:')
+      ? null
+      : dataUrlToBlob(rawData);
+    if (localBlob && !preferRemote) {
+      mergedFiles.set(key, localBlob);
+      continue;
+    }
+    if (remoteBlob) {
+      mergedFiles.set(key, remoteBlob);
+      if (!localBlob) downloaded += 1;
+      await saveFileBlob(key, remoteBlob).catch(() => {});
+      continue;
+    }
+    if (localBlob) {
+      mergedFiles.set(key, localBlob);
+      continue;
+    }
+    if (typeof rawData !== 'string' || !rawData.startsWith('data:')) continue;
+    const fallbackBlob = dataUrlToBlob(rawData);
+    if (!fallbackBlob) continue;
+    mergedFiles.set(key, fallbackBlob);
+    await saveFileBlob(key, fallbackBlob).catch(() => {});
+    downloaded += 1;
+  }
+  for (const key of localFiles.keys()) {
+    if (!needed.has(key)) await deleteFileBlob(key).catch(() => {});
+  }
+
+  const nextDocs = surviving.map(({ doc }) => doc);
+  await replaceDocs(nextDocs, { fromSync: true });
+  saveTombstones(tombstones);
+
+  const filesPayload = {};
+  for (const [key, blob] of mergedFiles.entries()) {
+    filesPayload[key] = await blobToDataUrl(blob);
+  }
+  const payload = {
+    app: 'ArGa',
+    format: 1,
+    exportedAt: new Date().toISOString(),
+    profile: { name: profile.name },
+    reminder: { urgentDays: reminder.urgentDays, warnDays: reminder.warnDays },
+    docs: nextDocs,
+    files: filesPayload,
+    tombstones,
+  };
+  await uploadDriveArchive(folderId, remoteFile ? remoteFile.id : '', payload);
+
+  const info = { at: Date.now(), docs: nextDocs.length, files: Object.keys(filesPayload).length };
+  saveJSON(DRIVE_SYNC_KEY, info);
+  return { ...info, downloaded };
+}
+
+async function runDriveSync() {
+  if (driveSyncBusy) return;
+  setDriveError('');
+  if (driveMessage) driveMessage.textContent = 'Menyinkronkan dengan Google Drive...';
+  driveSyncBusy = true;
+  refreshDriveUi();
+  try {
+    const result = await performDriveSync();
+    driveSyncBusy = false;
+    refreshDriveUi();
+    if (driveMessage) {
+      driveMessage.textContent = `Sinkron selesai: ${result.docs} dokumen, ${result.files} berkas di folder ${DRIVE_FOLDER_NAME}.`;
+    }
+    refreshCurrentView();
+    refreshReminders();
+  } catch (error) {
+    driveSyncBusy = false;
+    if (error && error.message === 'auth-expired') saveDriveToken(null);
+    refreshDriveUi();
+    if (driveMessage) driveMessage.textContent = '';
+    setDriveError(driveAuthErrorMessage(error));
+  }
+}
+
+async function signInWithDrive() {
+  if (driveSyncBusy) return;
+  setDriveError('');
+  if (driveMessage) driveMessage.textContent = 'Membuka halaman masuk Google...';
+  driveSyncBusy = true;
+  refreshDriveUi();
+  try {
+    const session = isAndroidApp() ? await requestDriveTokenAndroid() : await requestDriveTokenWeb();
+    if (!session) throw new Error('auth-gagal');
+    driveSyncBusy = false;
+    refreshDriveUi();
+    await runDriveSync();
+  } catch (error) {
+    driveSyncBusy = false;
+    refreshDriveUi();
+    if (driveMessage) driveMessage.textContent = '';
+    setDriveError(driveAuthErrorMessage(error));
+  }
+}
+
+if (driveSigninBtn) driveSigninBtn.addEventListener('click', signInWithDrive);
+if (driveSyncBtn) driveSyncBtn.addEventListener('click', runDriveSync);
+if (driveSignoutBtn) {
+  driveSignoutBtn.addEventListener('click', () => {
+    saveDriveToken(null);
+    setDriveError('');
+    if (driveMessage) driveMessage.textContent = 'Keluar dari Google Drive di perangkat ini.';
+    refreshDriveUi();
+  });
+}
+
 for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog]) {
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
@@ -3451,6 +3958,7 @@ window.addEventListener('hashchange', renderRoute);
 
 applyTheme(loadTheme());
 refreshThemeUi();
+refreshDriveUi();
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refreshReminders();

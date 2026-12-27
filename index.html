@@ -347,6 +347,25 @@
     </div>
     <p class="sheet-sub">Cadangkan seluruh arsip, pulihkan dari berkas cadangan, atau bagikan ringkasan dokumen yang mendesak.</p>
 
+    <div class="drive-card" id="drive-card">
+      <div class="drive-head">
+        <span class="drive-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 18.5a4.2 4.2 0 0 1-.6-8.4 5.4 5.4 0 0 1 10.4-1.6 3.9 3.9 0 0 1 .7 7.7"/><path d="M12 11.5v8"/><path d="m9.2 14.3 2.8-2.8 2.8 2.8"/></svg>
+        </span>
+        <div class="drive-text">
+          <strong>Google Drive</strong>
+          <p id="drive-status">Belum tersambung. Masuk dengan Google untuk menyimpan arsip ke folder ArGa - Arsip Keluarga di Drive Anda.</p>
+        </div>
+      </div>
+      <div class="drive-actions">
+        <button class="btn btn-primary" type="button" id="drive-signin">Masuk dengan Google</button>
+        <button class="btn btn-ghost" type="button" id="drive-sync" hidden>Sinkronkan sekarang</button>
+        <button class="btn btn-ghost" type="button" id="drive-signout" hidden>Keluar</button>
+      </div>
+      <p class="form-error" id="drive-error" role="alert" hidden></p>
+      <p class="settings-status" id="drive-message" role="status" aria-live="polite"></p>
+    </div>
+
     <div class="settings-actions">
       <button class="settings-action" type="button" id="theme-toggle" aria-pressed="false">
         <span class="settings-action-icon" aria-hidden="true">

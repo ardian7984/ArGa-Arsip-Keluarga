@@ -21,6 +21,8 @@ import android.webkit.WebViewClient;
 import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
@@ -31,6 +33,7 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
+    private String pendingTokenJs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -79,6 +82,15 @@ public class MainActivity extends Activity {
                 }
                 return false;
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (pendingTokenJs != null) {
+                    String js = pendingTokenJs;
+                    pendingTokenJs = null;
+                    view.evaluateJavascript(js, null);
+                }
+            }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
@@ -105,6 +117,45 @@ public class MainActivity extends Activity {
             webView.restoreState(savedInstanceState);
         } else {
             webView.loadUrl(START_URL);
+        }
+        handleOAuthIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOAuthIntent(intent);
+    }
+
+    private void handleOAuthIntent(Intent intent) {
+        if (intent == null) return;
+        Uri data = intent.getData();
+        if (data == null) return;
+        if (!"id.arga.arsipkeluarga".equals(data.getScheme()) || !"oauth".equals(data.getHost())) return;
+        String token = data.getQueryParameter("access_token");
+        if (token == null || token.isEmpty()) return;
+        long expiresIn = 3600;
+        String expires = data.getQueryParameter("expires_in");
+        if (expires != null && !expires.isEmpty()) {
+            try {
+                expiresIn = Long.parseLong(expires);
+            } catch (NumberFormatException ignored) {
+                expiresIn = 3600;
+            }
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("accessToken", token);
+            payload.put("expiresIn", expiresIn);
+            String js = "window.__argaReceiveDriveToken && window.__argaReceiveDriveToken(" + payload.toString() + ")";
+            if (webView != null && webView.getUrl() != null) {
+                webView.evaluateJavascript(js, null);
+            } else {
+                pendingTokenJs = js;
+            }
+        } catch (Exception ignored) {
+            // Payload token tidak valid.
         }
     }
 
@@ -149,6 +200,19 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface
+        public void startGoogleAuth(final String url) {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                    // Browser tidak tersedia.
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void openFile(final String name, final String mime, final String base64) {
             runOnUiThread(() -> {
                 try {
@@ -172,8 +236,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void saveFile(String name, String mime, String base64) {
-            try {
+        public void saveFile(String name, String mime, String base64) {            try {
                 String safe = safeName(name, "berkas");
                 byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
                 ContentValues values = new ContentValues();
