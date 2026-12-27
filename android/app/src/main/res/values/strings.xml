@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">ArGa</string>
+    <string name="shortcut_add_short">Tambah</string>
+    <string name="shortcut_add_long">Tambah Dokumen</string>
+    <string name="shortcut_all_short">Semua</string>
+    <string name="shortcut_all_long">Semua Dokumen</string>
+    <string name="shortcut_reminder_short">Pengingat</string>
+    <string name="shortcut_reminder_long">Pengingat Dokumen</string>
 </resources>

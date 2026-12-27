@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutId="add_document"
+        android:shortcutLongLabel="@string/shortcut_add_long"
+        android:shortcutShortLabel="@string/shortcut_add_short">
+        <intent
+            android:action="id.arga.arsipkeluarga.action.ADD_DOCUMENT"
+            android:targetClass="id.arga.arsipkeluarga.MainActivity"
+            android:targetPackage="id.arga.arsipkeluarga" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_all"
+        android:shortcutId="show_all"
+        android:shortcutLongLabel="@string/shortcut_all_long"
+        android:shortcutShortLabel="@string/shortcut_all_short">
+        <intent
+            android:action="id.arga.arsipkeluarga.action.SHOW_ALL"
+            android:targetClass="id.arga.arsipkeluarga.MainActivity"
+            android:targetPackage="id.arga.arsipkeluarga" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_reminder"
+        android:shortcutId="reminders"
+        android:shortcutLongLabel="@string/shortcut_reminder_long"
+        android:shortcutShortLabel="@string/shortcut_reminder_short">
+        <intent
+            android:action="id.arga.arsipkeluarga.action.REMINDERS"
+            android:targetClass="id.arga.arsipkeluarga.MainActivity"
+            android:targetPackage="id.arga.arsipkeluarga" />
+    </shortcut>
+</shortcuts>

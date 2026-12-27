@@ -4642,6 +4642,11 @@ function showLockScreen() {
 function hideLockScreen() {
   showLockScreenError('');
   if (lockScreen && lockScreen.open) lockScreen.close();
+  if (pendingShortcut) {
+    const action = pendingShortcut;
+    pendingShortcut = '';
+    setTimeout(() => applyShortcut(action), 80);
+  }
 }
 
 function lockAppNow() {
@@ -4849,6 +4854,65 @@ document.addEventListener('visibilitychange', () => {
 refreshLockUi();
 if (lockActive()) showLockScreen();
 
+/* Pintasan cepat dari ikon aplikasi */
+
+let pendingShortcut = '';
+
+function applyShortcut(action) {
+  const name = String(action || '').toLowerCase();
+  if (!name) return;
+  if (lockActive() && lockScreen && lockScreen.open) {
+    pendingShortcut = name;
+    return;
+  }
+  if (name === 'add') {
+    openAddDialog();
+    return;
+  }
+  if (name === 'all') {
+    if (settingsDialog && settingsDialog.open) settingsDialog.close();
+    if (parseRoute().name === 'all') {
+      refreshCurrentView();
+    } else {
+      location.hash = '#/semua';
+    }
+    return;
+  }
+  if (name === 'reminders' || name === 'pengingat') {
+    if (settingsDialog && settingsDialog.open) settingsDialog.close();
+    reminder = { ...reminder, dismissed: '' };
+    saveJSON(REMINDER_KEY, reminder);
+    if (parseRoute().name !== 'home') {
+      location.hash = '#/beranda';
+    } else {
+      renderReminderPanel();
+    }
+    setTimeout(() => {
+      if (!reminderPanel) return;
+      if (reminderPanel.hidden) showToast('Tidak ada pengingat mendesak saat ini');
+      else reminderPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 160);
+  }
+}
+
+function applyShortcutFromUrl() {
+  try {
+    const params = new URLSearchParams(location.search);
+    const shortcut = params.get('shortcut');
+    if (!shortcut) return;
+    params.delete('shortcut');
+    const query = params.toString();
+    history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+    applyShortcut(shortcut);
+  } catch (error) {
+    // abaikan bila URL tidak bisa diproses
+  }
+}
+
+window.__argaShortcut = (action) => {
+  applyShortcut(action);
+};
+
 for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog, viewDialog, driveCodeDialog, driveOnboardDialog]) {
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
@@ -4869,6 +4933,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', () => refreshReminders());
 
 renderRoute();
+applyShortcutFromUrl();
 registerServiceWorker().then((registration) => {
   if (registration) {
     const navigatorSw = navigator.serviceWorker;

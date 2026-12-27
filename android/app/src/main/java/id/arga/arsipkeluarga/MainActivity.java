@@ -38,6 +38,7 @@ public class MainActivity extends FragmentActivity {
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingTokenJs;
+    private String pendingShortcutJs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -94,6 +95,11 @@ public class MainActivity extends FragmentActivity {
                     pendingTokenJs = null;
                     view.evaluateJavascript(js, null);
                 }
+                if (pendingShortcutJs != null) {
+                    String js = pendingShortcutJs;
+                    pendingShortcutJs = null;
+                    view.evaluateJavascript(js, null);
+                }
             }
         });
 
@@ -123,6 +129,7 @@ public class MainActivity extends FragmentActivity {
             webView.loadUrl(START_URL);
         }
         handleOAuthIntent(getIntent());
+        handleShortcutIntent(getIntent());
     }
 
     @Override
@@ -130,6 +137,34 @@ public class MainActivity extends FragmentActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleOAuthIntent(intent);
+        handleShortcutIntent(intent);
+    }
+
+    private void handleShortcutIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (action == null) return;
+        String shortcut = null;
+        if ("id.arga.arsipkeluarga.action.ADD_DOCUMENT".equals(action)) {
+            shortcut = "add";
+        } else if ("id.arga.arsipkeluarga.action.SHOW_ALL".equals(action)) {
+            shortcut = "all";
+        } else if ("id.arga.arsipkeluarga.action.REMINDERS".equals(action)) {
+            shortcut = "reminders";
+        }
+        if (shortcut == null) return;
+        intent.setAction(null);
+        try {
+            String js = "window.__argaShortcut && window.__argaShortcut("
+                + JSONObject.quote(shortcut) + ")";
+            if (webView != null && webView.getUrl() != null) {
+                webView.evaluateJavascript(js, null);
+            } else {
+                pendingShortcutJs = js;
+            }
+        } catch (Exception ignored) {
+            // Gagal mengirim pintasan ke halaman.
+        }
     }
 
     private void handleOAuthIntent(Intent intent) {
