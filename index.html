@@ -126,12 +126,18 @@
           </button>
         </div>
         <div class="all-toolbar">
-          <label class="sort-label" for="all-sort">Urutkan</label>
-          <select id="all-sort" class="sort-select">
-            <option value="newest">Terbaru</option>
-            <option value="urgent">Paling mendesak</option>
-            <option value="az">A-Z</option>
-          </select>
+          <div class="all-toolbar-sort">
+            <label class="sort-label" for="all-sort">Urutkan</label>
+            <select id="all-sort" class="sort-select">
+              <option value="newest">Terbaru</option>
+              <option value="urgent">Paling mendesak</option>
+              <option value="az">A-Z</option>
+            </select>
+          </div>
+          <button class="view-settings-btn" id="view-settings-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>
+            <span>Tampilan</span>
+          </button>
         </div>
         <div class="doc-list" id="all-docs"></div>
       </section>
@@ -541,6 +547,50 @@
     <div class="sheet-actions">
       <button class="btn btn-ghost" type="button" id="confirm-replace-cancel">Batal</button>
       <button class="btn btn-danger" type="button" id="confirm-replace-yes">Timpa Berkas</button>
+    </div>
+  </dialog>
+
+  <dialog class="sheet" id="view-dialog" aria-labelledby="view-dialog-title">
+    <div class="sheet-head">
+      <h2 id="view-dialog-title">Tampilan Daftar Dokumen</h2>
+      <button class="sheet-close" type="button" id="view-close" aria-label="Tutup pengaturan tampilan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 6.5 11 11"/><path d="m17.5 6.5-11 11"/></svg>
+      </button>
+    </div>
+    <p class="sheet-sub">Atur urutan dan gaya daftar dokumen. Pilihan tersimpan di perangkat ini.</p>
+    <div class="field">
+      <label for="view-sort">Urutkan</label>
+      <select id="view-sort">
+        <option value="newest">Terbaru</option>
+        <option value="urgent">Paling mendesak</option>
+        <option value="az">A-Z</option>
+      </select>
+    </div>
+    <div class="field">
+      <span class="field-label" id="view-layout-label">Tampilan daftar</span>
+      <div class="view-layout-options" role="group" aria-labelledby="view-layout-label">
+        <button class="view-option" type="button" data-view-layout="card" aria-pressed="true">Kartu</button>
+        <button class="view-option" type="button" data-view-layout="compact" aria-pressed="false">Daftar ringkas</button>
+      </div>
+    </div>
+    <div class="view-toggles">
+      <label class="view-toggle" for="view-show-note">
+        <span class="view-toggle-text">
+          <strong>Tampilkan catatan</strong>
+          <span>Tampilkan catatan dokumen di kartu.</span>
+        </span>
+        <input id="view-show-note" type="checkbox" checked>
+      </label>
+      <label class="view-toggle" for="view-show-tags">
+        <span class="view-toggle-text">
+          <strong>Tampilkan tag</strong>
+          <span>Tampilkan label tag di kartu.</span>
+        </span>
+        <input id="view-show-tags" type="checkbox" checked>
+      </label>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn btn-primary" type="button" id="view-done">Selesai</button>
     </div>
   </dialog>
 

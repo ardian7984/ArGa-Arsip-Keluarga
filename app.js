@@ -18,6 +18,7 @@ const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const SEARCH_FP_KEY = 'arga.search.v1.fp';
 const NAME_MIGRATION_KEY = 'arga.names.wijaya.v1';
 const LOCK_KEY = 'arga.lock.v1';
+const VIEW_KEY = 'arga.view.v1';
 const DEFAULT_NAME = 'Ardian Wijaya';
 const FILE_DB = 'arga-files';
 const FILE_STORE = 'files';
@@ -577,6 +578,17 @@ function loadProfile() {
   return { name: name || DEFAULT_NAME };
 }
 
+function loadViewPrefs() {
+  const prefs = { layout: 'card', showNote: true, showTags: true, sort: 'newest' };
+  const stored = loadJSON(VIEW_KEY, null);
+  if (!stored || typeof stored !== 'object') return prefs;
+  if (stored.layout === 'compact' || stored.layout === 'card') prefs.layout = stored.layout;
+  if (typeof stored.showNote === 'boolean') prefs.showNote = stored.showNote;
+  if (typeof stored.showTags === 'boolean') prefs.showTags = stored.showTags;
+  if (stored.sort === 'newest' || stored.sort === 'urgent' || stored.sort === 'az') prefs.sort = stored.sort;
+  return prefs;
+}
+
 function loadReminder() {
   const stored = loadJSON(REMINDER_KEY, null);
   const base = { urgentDays: 30, warnDays: 90, notify: false, dismissed: '', notified: {} };
@@ -682,8 +694,14 @@ let query = '';
 let allQuery = '';
 let allCategory = 'all';
 let allMember = 'all';
-let allSort = 'newest';
+let viewPrefs = loadViewPrefs();
+let allSort = viewPrefs.sort;
 let focusAllSearch = false;
+
+function saveViewPrefs(patch) {
+  viewPrefs = { ...viewPrefs, ...patch };
+  saveJSON(VIEW_KEY, viewPrefs);
+}
 
 const ALL_SORTS = {
   newest: {
@@ -760,6 +778,14 @@ const familyBody = document.getElementById('family-body');
 const openFamilyBtn = document.getElementById('open-family');
 const allSortSelect = document.getElementById('all-sort');
 const allDocs = document.getElementById('all-docs');
+const viewSettingsBtn = document.getElementById('view-settings-btn');
+const viewDialog = document.getElementById('view-dialog');
+const viewClose = document.getElementById('view-close');
+const viewDone = document.getElementById('view-done');
+const viewSortSelect = document.getElementById('view-sort');
+const viewLayoutButtons = Array.from(document.querySelectorAll('[data-view-layout]'));
+const viewShowNote = document.getElementById('view-show-note');
+const viewShowTags = document.getElementById('view-show-tags');
 const statsCard = document.getElementById('stats-card');
 const detailView = document.getElementById('view-detail');
 const detailBack = document.getElementById('detail-back');
@@ -1036,12 +1062,15 @@ function expiryPillHtml(doc) {
   return `<p class="doc-expiry doc-expiry--${info.level}">Habis ${info.days} hari lagi · ${formatDateText(info.date)}</p>`;
 }
 
-function docCardHtml(doc) {
+function docCardHtml(doc, options = {}) {
   const category = CATEGORY_MAP[doc.category];
   const isPdf = doc.type === 'pdf';
   const tags = Array.isArray(doc.tags) ? doc.tags.slice(0, 3) : [];
+  const compact = Boolean(options.compact);
+  const showNote = options.showNote !== false;
+  const showTags = options.showTags !== false;
   return `
-    <article class="doc-card" data-doc-card="${escapeHtml(doc.id)}">
+    <article class="doc-card${compact ? ' doc-card--compact' : ''}" data-doc-card="${escapeHtml(doc.id)}">
       <div class="doc-badge doc-badge--${isPdf ? 'pdf' : 'image'}" aria-hidden="true">
         ${icon(isPdf ? 'file' : 'image')}
         <span>${isPdf ? 'PDF' : 'FOTO'}</span>
@@ -1055,10 +1084,10 @@ function docCardHtml(doc) {
         </div>
         <p class="doc-meta">${escapeHtml(doc.owner || '-')} · ${escapeHtml(category ? category.name : 'Lainnya')}</p>
         ${expiryPillHtml(doc)}
-        ${doc.note ? `<p class="doc-note">${escapeHtml(doc.note)}</p>` : ''}
-        ${tags.length ? `<div class="doc-tags">${tags.map((tag) => `<span class="tag">#${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
+        ${showNote && doc.note ? `<p class="doc-note">${escapeHtml(doc.note)}</p>` : ''}
+        ${showTags && tags.length ? `<div class="doc-tags">${tags.map((tag) => `<span class="tag">#${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
       </div>
-      ${ringHtml(doc)}
+      ${compact ? '' : ringHtml(doc)}
     </article>`;
 }
 
@@ -1978,6 +2007,18 @@ if (allMemberChips) {
   });
 }
 
+function syncViewControls() {
+  if (allSortSelect) allSortSelect.value = allSort;
+  if (viewSortSelect) viewSortSelect.value = allSort;
+  if (viewShowNote) viewShowNote.checked = viewPrefs.showNote;
+  if (viewShowTags) viewShowTags.checked = viewPrefs.showTags;
+  for (const button of viewLayoutButtons) {
+    const active = button.dataset.viewLayout === viewPrefs.layout;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+}
+
 async function renderAllView() {
   renderAllChips();
   renderStats();
@@ -1985,7 +2026,13 @@ async function renderAllView() {
   const seq = ++allRenderSeq;
   const trimmed = allQuery.trim();
   const tokens = trimmed ? trimmed.toLowerCase().split(/\s+/).filter(Boolean) : [];
-  allSortSelect.value = allSort;
+  syncViewControls();
+  const renderOptions = {
+    compact: viewPrefs.layout === 'compact',
+    showNote: viewPrefs.showNote,
+    showTags: viewPrefs.showTags,
+  };
+  allDocs.classList.toggle('doc-list--compact', renderOptions.compact);
 
   let filtered = null;
   if (searchReady) {
@@ -2025,7 +2072,7 @@ async function renderAllView() {
     return;
   }
 
-  allDocs.innerHTML = filtered.map(docCardHtml).join('');
+  allDocs.innerHTML = filtered.map((doc) => docCardHtml(doc, renderOptions)).join('');
 }
 
 function resetAllFilters() {
@@ -2033,6 +2080,7 @@ function resetAllFilters() {
   allCategory = 'all';
   allMember = 'all';
   allSort = 'newest';
+  saveViewPrefs({ sort: allSort });
   allSearch.value = '';
   allSearchClear.hidden = true;
   renderAllView();
@@ -2162,8 +2210,51 @@ allChips.addEventListener('click', (event) => {
 
 allSortSelect.addEventListener('change', () => {
   allSort = ALL_SORTS[allSortSelect.value] ? allSortSelect.value : 'newest';
+  saveViewPrefs({ sort: allSort });
+  syncViewControls();
   renderAllView();
 });
+
+if (viewSettingsBtn) {
+  viewSettingsBtn.addEventListener('click', () => {
+    syncViewControls();
+    viewDialog.showModal();
+  });
+}
+
+if (viewClose) viewClose.addEventListener('click', () => viewDialog.close());
+if (viewDone) viewDone.addEventListener('click', () => viewDialog.close());
+
+if (viewSortSelect) {
+  viewSortSelect.addEventListener('change', () => {
+    allSort = ALL_SORTS[viewSortSelect.value] ? viewSortSelect.value : 'newest';
+    saveViewPrefs({ sort: allSort });
+    syncViewControls();
+    renderAllView();
+  });
+}
+
+for (const button of viewLayoutButtons) {
+  button.addEventListener('click', () => {
+    saveViewPrefs({ layout: button.dataset.viewLayout === 'compact' ? 'compact' : 'card' });
+    syncViewControls();
+    renderAllView();
+  });
+}
+
+if (viewShowNote) {
+  viewShowNote.addEventListener('change', () => {
+    saveViewPrefs({ showNote: viewShowNote.checked });
+    renderAllView();
+  });
+}
+
+if (viewShowTags) {
+  viewShowTags.addEventListener('change', () => {
+    saveViewPrefs({ showTags: viewShowTags.checked });
+    renderAllView();
+  });
+}
 
 allDocs.addEventListener('click', (event) => {
   if (openEditFromEvent(event)) return;
@@ -4655,7 +4746,7 @@ document.addEventListener('visibilitychange', () => {
 refreshLockUi();
 if (lockActive()) showLockScreen();
 
-for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog]) {
+for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog, viewDialog]) {
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
   });
