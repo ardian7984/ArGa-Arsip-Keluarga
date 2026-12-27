@@ -18,7 +18,11 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.fragment.app.FragmentActivity;
 import androidx.webkit.WebViewAssetLoader;
 
 import org.json.JSONObject;
@@ -27,7 +31,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 
-public class MainActivity extends Activity {
+public class MainActivity extends FragmentActivity {
     private static final String START_URL = "https://appassets.androidplatform.net/assets/www/index.html";
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
@@ -200,6 +204,48 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface
+        public boolean biometricAvailable() {
+            try {
+                int result = BiometricManager.from(MainActivity.this)
+                    .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK
+                        | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+                return result == BiometricManager.BIOMETRIC_SUCCESS;
+            } catch (Exception error) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void biometricAuthenticate(final String purpose) {
+            runOnUiThread(() -> {
+                try {
+                    BiometricPrompt prompt = new BiometricPrompt(MainActivity.this,
+                        ContextCompat.getMainExecutor(MainActivity.this),
+                        new BiometricPrompt.AuthenticationCallback() {
+                            @Override
+                            public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                                deliverBiometric(true, purpose);
+                            }
+
+                            @Override
+                            public void onAuthenticationError(int errorCode, CharSequence errString) {
+                                deliverBiometric(false, purpose);
+                            }
+                        });
+                    BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                        .setTitle("Buka ArGa")
+                        .setSubtitle("Verifikasi untuk membuka arsip keluarga")
+                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK
+                            | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                        .build();
+                    prompt.authenticate(info);
+                } catch (Exception error) {
+                    deliverBiometric(false, purpose);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void startGoogleAuth(final String url) {
             runOnUiThread(() -> {
                 try {
@@ -250,6 +296,19 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
                 // Penyimpanan tidak tersedia.
             }
+        }
+    }
+
+    private void deliverBiometric(boolean success, String purpose) {
+        try {
+            String js = "window.__argaBiometricResult && window.__argaBiometricResult("
+                + (success ? "true" : "false") + ","
+                + JSONObject.quote(purpose == null ? "" : purpose) + ")";
+            if (webView != null) {
+                webView.post(() -> webView.evaluateJavascript(js, null));
+            }
+        } catch (Exception ignored) {
+            // Gagal mengirim hasil biometrik ke halaman.
         }
     }
 

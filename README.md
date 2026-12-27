@@ -1,5 +1,10 @@
 # ArGa - Arsip Keluarga
 
+## Tautan publik
+
+- Web app PWA (buka di iPhone/Android lalu Add to Home Screen): https://ardian7984.github.io/ArGa-Arsip-Keluarga/
+- APK Android terbaru (unduh `app-debug.apk`): https://github.com/ardian7984/ArGa-Arsip-Keluarga/releases/tag/apk-terbaru
+
 Web app PWA untuk arsip dokumen keluarga: pencarian cepat, unggah PDF/gambar dengan OCR, tag, kategori, masa berlaku dengan hitung mundur, dan pengingat dokumen yang mendekati kadaluarsa.
 
 Desain clean neumorphism biru-putih.
@@ -33,11 +38,7 @@ Desain clean neumorphism biru-putih.
 - PWA: manifest, service worker untuk shell offline, dan ikon.
 - Aplikasi Android: proyek WebView di folder `android/` membungkus aplikasi web ini agar bisa dipasang sebagai APK. APK dibangun otomatis oleh GitHub Actions (`.github/workflows/android.yml`) pada setiap push ke `main` dan dipublikasikan sebagai rilis `apk-terbaru` (unduh `app-debug.apk`). Di dalam APK, berkas PDF dipratinjau lewat pdf.js, tombol Buka membuka berkas di aplikasi PDF bawaan, dan ekspor cadangan disimpan ke folder Download.
 - Publikasi web: `.github/workflows/pages.yml` mengunggah situs ke GitHub Pages pada setiap push ke `main`, sehingga aplikasi bisa dibuka sebagai tautan publik di iPhone/Android.
-
-## Tautan publik
-
-- Web app (bisa dibuka di iPhone/Android dan dipasang ke Home Screen): https://ardian7984.github.io/ArGa-Arsip-Keluarga/
-- APK Android terbaru: https://github.com/ardian7984/ArGa-Arsip-Keluarga/releases/tag/apk-terbaru (unduh `app-debug.apk`)
+- Kunci aplikasi: di Pengaturan Arsip ada kartu "Kunci Aplikasi" untuk membuat PIN 4–6 angka (disimpan sebagai hash PBKDF2 + salt di perangkat) dan mengaktifkan Face ID / biometrik sebagai cara membuka. Di PWA, biometrik memakai WebAuthn platform authenticator (Face ID/Touch ID di iPhone, sidik jari di Android Chrome); di APK, biometrik memakai BiometricPrompt Android native dengan cadangan kunci layar perangkat. Saat terkunci, layar penuh ArGa meminta PIN atau biometrik setiap kali aplikasi dibuka dan saat kembali dari latar belakang setelah 60 detik; PIN tetap jadi cadangan bila biometrik gagal. Ada tombol "Kunci sekarang" dan "Matikan kunci" di pengaturan.
 
 ## Menjalankan
 

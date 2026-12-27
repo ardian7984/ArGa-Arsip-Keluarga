@@ -17,6 +17,7 @@ const DRIVE_AUTH_PAGE = 'https://ardian7984.github.io/ArGa-Arsip-Keluarga/drive-
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const SEARCH_FP_KEY = 'arga.search.v1.fp';
 const NAME_MIGRATION_KEY = 'arga.names.wijaya.v1';
+const LOCK_KEY = 'arga.lock.v1';
 const DEFAULT_NAME = 'Ardian Wijaya';
 const FILE_DB = 'arga-files';
 const FILE_STORE = 'files';
@@ -3558,9 +3559,15 @@ async function applyImport(data) {
 settingsBtn.addEventListener('click', () => {
   settingsError.hidden = true;
   settingsStatus.textContent = '';
+  if (lockSettingsError) {
+    lockSettingsError.hidden = true;
+    lockSettingsError.textContent = '';
+  }
+  if (lockMessage) lockMessage.textContent = '';
   refreshThemeUi();
   applyRemindFormatUi();
   refreshDriveUi();
+  refreshLockUi();
   if (!isAndroidApp()) loadGisScript().catch(() => {});
   settingsDialog.showModal();
 });
@@ -4169,7 +4176,486 @@ if (driveSignoutBtn) {
   });
 }
 
-for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog]) {
+/* Kunci aplikasi (PIN / biometrik) */
+
+const lockStatus = document.getElementById('lock-status');
+const lockPinBtn = document.getElementById('lock-pin-btn');
+const lockBioBtn = document.getElementById('lock-bio-btn');
+const lockNowBtn = document.getElementById('lock-now-btn');
+const lockOffBtn = document.getElementById('lock-off-btn');
+const lockSettingsError = document.getElementById('lock-settings-error');
+const lockMessage = document.getElementById('lock-message');
+const pinDialog = document.getElementById('pin-dialog');
+const pinForm = document.getElementById('pin-form');
+const pinTitle = document.getElementById('pin-dialog-title');
+const pinCurrentField = document.getElementById('pin-current-field');
+const pinCurrentInput = document.getElementById('pin-current');
+const pinNewInput = document.getElementById('pin-new');
+const pinConfirmInput = document.getElementById('pin-confirm');
+const pinError = document.getElementById('pin-error');
+const pinClose = document.getElementById('pin-close');
+const pinCancel = document.getElementById('pin-cancel');
+const lockScreen = document.getElementById('lock-screen');
+const lockForm = document.getElementById('lock-form');
+const lockPinInput = document.getElementById('lock-pin');
+const lockError = document.getElementById('lock-error');
+const lockBioBtnUnlock = document.getElementById('lock-bio');
+const lockSub = document.getElementById('lock-sub');
+
+let lockState = loadLockState();
+let nativeBiometricResolve = null;
+
+function loadLockState() {
+  const stored = loadJSON(LOCK_KEY, null);
+  if (!stored || typeof stored !== 'object') return { pin: null, bio: null };
+  const pin = stored.pin && typeof stored.pin === 'object'
+    && typeof stored.pin.salt === 'string' && typeof stored.pin.hash === 'string'
+    ? stored.pin
+    : null;
+  const bio = stored.bio && typeof stored.bio === 'object' && typeof stored.bio.type === 'string'
+    ? stored.bio
+    : null;
+  return { pin, bio };
+}
+
+function saveLockState(next) {
+  lockState = { pin: next.pin || null, bio: next.bio || null };
+  saveJSON(LOCK_KEY, lockState);
+}
+
+function lockActive() {
+  return Boolean(lockState.pin || lockState.bio);
+}
+
+function bytesToBase64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = '';
+  for (let i = 0; i < arr.length; i += 1) binary += String.fromCharCode(arr[i]);
+  return btoa(binary);
+}
+
+function base64ToBytes(value) {
+  const binary = atob(String(value || ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function randomBytes(length) {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+async function derivePinHash(pin, saltBytes, iterations) {
+  if (!window.crypto || !crypto.subtle) throw new Error('crypto-unavailable');
+  const keyMaterial = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
+    keyMaterial,
+    256
+  );
+  return new Uint8Array(bits);
+}
+
+async function makePinRecord(pin) {
+  const salt = randomBytes(16);
+  const iterations = 120000;
+  const hash = await derivePinHash(pin, salt, iterations);
+  return { salt: bytesToBase64(salt), hash: bytesToBase64(hash), iterations };
+}
+
+async function verifyPin(pin, record) {
+  if (!record) return false;
+  try {
+    const salt = base64ToBytes(record.salt);
+    const expected = base64ToBytes(record.hash);
+    const actual = await derivePinHash(pin, salt, Number(record.iterations) || 120000);
+    if (actual.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < actual.length; i += 1) diff |= actual[i] ^ expected[i];
+    return diff === 0;
+  } catch (error) {
+    return false;
+  }
+}
+
+function nativeBiometricAvailable() {
+  if (!isAndroidApp() || !window.ArGaAndroid || typeof window.ArGaAndroid.biometricAvailable !== 'function') return false;
+  try {
+    return Boolean(window.ArGaAndroid.biometricAvailable());
+  } catch (error) {
+    return false;
+  }
+}
+
+window.__argaBiometricResult = (ok, purpose) => {
+  const resolve = nativeBiometricResolve;
+  nativeBiometricResolve = null;
+  if (resolve) resolve(Boolean(ok));
+};
+
+function nativeBiometricPrompt(purpose) {
+  return new Promise((resolve) => {
+    if (!nativeBiometricAvailable()) {
+      resolve(false);
+      return;
+    }
+    nativeBiometricResolve = resolve;
+    try {
+      window.ArGaAndroid.biometricAuthenticate(purpose);
+    } catch (error) {
+      nativeBiometricResolve = null;
+      resolve(false);
+      return;
+    }
+    setTimeout(() => {
+      if (nativeBiometricResolve === resolve) {
+        nativeBiometricResolve = null;
+        resolve(false);
+      }
+    }, 120000);
+  });
+}
+
+async function platformBiometricAvailable() {
+  if (isAndroidApp()) return nativeBiometricAvailable();
+  if (!window.PublicKeyCredential || !navigator.credentials || typeof navigator.credentials.create !== 'function') {
+    return false;
+  }
+  try {
+    if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+      return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    }
+  } catch (error) {
+    return false;
+  }
+  return false;
+}
+
+async function enrollBiometric() {
+  if (isAndroidApp()) {
+    if (!nativeBiometricAvailable()) throw new Error('bio-unavailable');
+    const ok = await nativeBiometricPrompt('enroll');
+    if (!ok) throw new Error('bio-cancelled');
+    return { type: 'android' };
+  }
+  if (!(await platformBiometricAvailable())) throw new Error('bio-unavailable');
+  const credential = await navigator.credentials.create({
+    publicKey: {
+      challenge: randomBytes(32),
+      rp: { name: 'ArGa - Arsip Keluarga', id: location.hostname },
+      user: {
+        id: randomBytes(16),
+        name: 'arga-lock',
+        displayName: profile.name || 'ArGa',
+      },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: {
+        authenticatorAttachment: 'platform',
+        userVerification: 'required',
+        residentKey: 'preferred',
+      },
+      timeout: 60000,
+      attestation: 'none',
+    },
+  });
+  if (!credential) throw new Error('bio-cancelled');
+  return { type: 'webauthn', credentialId: bytesToBase64(credential.rawId || base64ToBytes(credential.id)) };
+}
+
+async function verifyBiometric() {
+  const bio = lockState.bio;
+  if (!bio) return false;
+  if (bio.type === 'android') return nativeBiometricPrompt('unlock');
+  if (bio.type === 'webauthn') {
+    if (!window.PublicKeyCredential || !navigator.credentials || typeof navigator.credentials.get !== 'function') return false;
+    try {
+      const raw = base64ToBytes(bio.credentialId);
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge: randomBytes(32),
+          allowCredentials: [{ id: raw.buffer, type: 'public-key', transports: ['internal'] }],
+          userVerification: 'required',
+          timeout: 60000,
+        },
+      });
+      return Boolean(assertion);
+    } catch (error) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function showLockSettingsError(message) {
+  if (!lockSettingsError) return;
+  if (!message) {
+    lockSettingsError.hidden = true;
+    lockSettingsError.textContent = '';
+    return;
+  }
+  lockSettingsError.textContent = message;
+  lockSettingsError.hidden = false;
+}
+
+function showLockScreenError(message) {
+  if (!lockError) return;
+  if (!message) {
+    lockError.hidden = true;
+    lockError.textContent = '';
+    return;
+  }
+  lockError.textContent = message;
+  lockError.hidden = false;
+}
+
+function refreshLockUi() {
+  if (!lockStatus) return;
+  const hasPin = Boolean(lockState.pin);
+  const hasBio = Boolean(lockState.bio);
+  if (!hasPin && !hasBio) {
+    lockStatus.textContent = 'Belum aktif. Atur PIN untuk mengunci aplikasi saat dibuka.';
+  } else {
+    const parts = [];
+    if (hasPin) parts.push('PIN');
+    if (hasBio) parts.push(isAndroidApp() ? 'biometrik perangkat' : 'Face ID / biometrik');
+    lockStatus.textContent = `Aktif dengan ${parts.join(' + ')}. Aplikasi meminta PIN atau biometrik saat dibuka.`;
+  }
+  lockPinBtn.textContent = hasPin ? 'Ubah PIN' : 'Atur PIN';
+  lockBioBtn.textContent = hasBio ? 'Matikan Face ID / Biometrik' : 'Aktifkan Face ID / Biometrik';
+  lockNowBtn.hidden = !(hasPin || hasBio);
+  lockOffBtn.hidden = !(hasPin || hasBio);
+}
+
+function showLockScreen() {
+  if (!lockActive() || !lockScreen || lockScreen.open) return;
+  lockPinInput.value = '';
+  showLockScreenError('');
+  const hasBio = Boolean(lockState.bio);
+  lockBioBtnUnlock.hidden = !hasBio;
+  lockBioBtnUnlock.disabled = false;
+  lockSub.textContent = hasBio
+    ? 'Masukkan PIN atau buka dengan Face ID / biometrik.'
+    : 'Masukkan PIN untuk membuka arsip keluarga.';
+  lockScreen.showModal();
+  setTimeout(() => {
+    if (lockState.pin) lockPinInput.focus();
+    else if (hasBio) lockBioBtnUnlock.focus();
+  }, 40);
+}
+
+function hideLockScreen() {
+  showLockScreenError('');
+  if (lockScreen && lockScreen.open) lockScreen.close();
+}
+
+function lockAppNow() {
+  if (!lockActive()) return;
+  if (settingsDialog && settingsDialog.open) settingsDialog.close();
+  showLockScreen();
+}
+
+function openPinDialog() {
+  if (!pinDialog) return;
+  const hasPin = Boolean(lockState.pin);
+  pinCurrentField.hidden = !hasPin;
+  pinCurrentInput.value = '';
+  pinNewInput.value = '';
+  pinConfirmInput.value = '';
+  pinError.hidden = true;
+  pinError.textContent = '';
+  pinTitle.textContent = hasPin ? 'Ubah PIN Aplikasi' : 'Atur PIN Aplikasi';
+  pinDialog.showModal();
+  setTimeout(() => {
+    if (hasPin) pinCurrentInput.focus();
+    else pinNewInput.focus();
+  }, 40);
+}
+
+if (lockPinBtn) {
+  lockPinBtn.addEventListener('click', () => {
+    showLockSettingsError('');
+    if (lockMessage) lockMessage.textContent = '';
+    openPinDialog();
+  });
+}
+
+if (pinClose) pinClose.addEventListener('click', () => pinDialog.close());
+if (pinCancel) pinCancel.addEventListener('click', () => pinDialog.close());
+
+if (pinForm) {
+  pinForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    pinError.hidden = true;
+    pinError.textContent = '';
+    const hasPin = Boolean(lockState.pin);
+    if (hasPin) {
+      const current = pinCurrentInput.value.trim();
+      if (!/^\d{4,6}$/.test(current)) {
+        pinError.textContent = 'Masukkan PIN saat ini (4–6 angka).';
+        pinError.hidden = false;
+        pinCurrentInput.focus();
+        return;
+      }
+      const valid = await verifyPin(current, lockState.pin);
+      if (!valid) {
+        pinError.textContent = 'PIN saat ini salah.';
+        pinError.hidden = false;
+        pinCurrentInput.value = '';
+        pinCurrentInput.focus();
+        return;
+      }
+    }
+    const nextPin = pinNewInput.value.trim();
+    const confirmPin = pinConfirmInput.value.trim();
+    if (!/^\d{4,6}$/.test(nextPin)) {
+      pinError.textContent = 'PIN baru harus 4–6 angka.';
+      pinError.hidden = false;
+      pinNewInput.focus();
+      return;
+    }
+    if (nextPin !== confirmPin) {
+      pinError.textContent = 'Ulangi PIN baru belum sama.';
+      pinError.hidden = false;
+      pinConfirmInput.value = '';
+      pinConfirmInput.focus();
+      return;
+    }
+    try {
+      const record = await makePinRecord(nextPin);
+      saveLockState({ ...lockState, pin: record });
+      pinDialog.close();
+      refreshLockUi();
+      if (lockMessage) lockMessage.textContent = hasPin ? 'PIN aplikasi diperbarui.' : 'PIN disimpan. Kunci aplikasi aktif.';
+    } catch (error) {
+      pinError.textContent = 'Gagal menyimpan PIN di perangkat ini.';
+      pinError.hidden = false;
+    }
+  });
+}
+
+if (lockBioBtn) {
+  lockBioBtn.addEventListener('click', async () => {
+    showLockSettingsError('');
+    if (lockMessage) lockMessage.textContent = '';
+    if (lockState.bio) {
+      saveLockState({ ...lockState, bio: null });
+      refreshLockUi();
+      if (lockMessage) lockMessage.textContent = 'Face ID / biometrik dimatikan.';
+      return;
+    }
+    if (!lockState.pin) {
+      if (lockMessage) lockMessage.textContent = 'Atur PIN dulu sebagai cadangan sebelum mengaktifkan Face ID / biometrik.';
+      openPinDialog();
+      return;
+    }
+    if (lockMessage) lockMessage.textContent = 'Menyiapkan verifikasi biometrik...';
+    lockBioBtn.disabled = true;
+    try {
+      const bio = await enrollBiometric();
+      saveLockState({ ...lockState, bio });
+      refreshLockUi();
+      if (lockMessage) {
+        lockMessage.textContent = isAndroidApp()
+          ? 'Biometrik perangkat aktif untuk membuka aplikasi.'
+          : 'Face ID / biometrik aktif untuk membuka aplikasi.';
+      }
+    } catch (error) {
+      if (lockMessage) lockMessage.textContent = '';
+      const code = error && error.message ? error.message : '';
+      if (code === 'bio-unavailable') {
+        showLockSettingsError(isAndroidApp()
+          ? 'Perangkat belum mengatur kunci layar atau biometrik.'
+          : 'Face ID / biometrik tidak tersedia di browser ini. Aplikasi tetap bisa dikunci dengan PIN.');
+      } else if (code === 'bio-cancelled') {
+        if (lockMessage) lockMessage.textContent = 'Pendaftaran biometrik dibatalkan.';
+      } else {
+        showLockSettingsError('Gagal mengaktifkan Face ID / biometrik. Coba lagi.');
+      }
+    } finally {
+      lockBioBtn.disabled = false;
+    }
+  });
+}
+
+if (lockNowBtn) {
+  lockNowBtn.addEventListener('click', () => {
+    lockAppNow();
+  });
+}
+
+if (lockOffBtn) {
+  lockOffBtn.addEventListener('click', () => {
+    saveLockState({ pin: null, bio: null });
+    refreshLockUi();
+    showLockSettingsError('');
+    if (lockMessage) lockMessage.textContent = 'Kunci aplikasi dimatikan.';
+  });
+}
+
+if (lockScreen) {
+  lockScreen.addEventListener('cancel', (event) => {
+    event.preventDefault();
+  });
+}
+
+if (lockForm) {
+  lockForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    showLockScreenError('');
+    if (!lockState.pin) {
+      showLockScreenError('PIN belum diatur.');
+      return;
+    }
+    const pin = lockPinInput.value.trim();
+    if (!/^\d{4,6}$/.test(pin)) {
+      showLockScreenError('PIN terdiri dari 4–6 angka.');
+      lockPinInput.focus();
+      return;
+    }
+    const valid = await verifyPin(pin, lockState.pin);
+    if (!valid) {
+      showLockScreenError('PIN salah. Coba lagi.');
+      lockPinInput.value = '';
+      lockPinInput.focus();
+      return;
+    }
+    hideLockScreen();
+  });
+}
+
+if (lockBioBtnUnlock) {
+  lockBioBtnUnlock.addEventListener('click', async () => {
+    showLockScreenError('');
+    if (!lockState.bio) return;
+    lockBioBtnUnlock.disabled = true;
+    try {
+      const ok = await verifyBiometric();
+      if (ok) hideLockScreen();
+      else showLockScreenError('Verifikasi dibatalkan atau gagal. Gunakan PIN.');
+    } finally {
+      lockBioBtnUnlock.disabled = false;
+    }
+  });
+}
+
+let lockHiddenSince = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    lockHiddenSince = Date.now();
+    return;
+  }
+  if (document.visibilityState !== 'visible') return;
+  const away = lockHiddenSince ? Date.now() - lockHiddenSince : 0;
+  lockHiddenSince = 0;
+  if (lockActive() && away > 60000 && lockScreen && !lockScreen.open) showLockScreen();
+});
+
+refreshLockUi();
+if (lockActive()) showLockScreen();
+
+for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog]) {
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
   });

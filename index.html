@@ -372,6 +372,26 @@
     </div>
     <p class="sheet-sub">Cadangkan seluruh arsip, pulihkan dari berkas cadangan, atau bagikan ringkasan dokumen yang mendesak.</p>
 
+    <div class="lock-card" id="lock-card">
+      <div class="lock-card-head">
+        <span class="lock-card-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/><circle cx="12" cy="15.2" r="1.2"/><path d="M12 16.4v1.6"/></svg>
+        </span>
+        <div class="lock-card-text">
+          <strong>Kunci Aplikasi</strong>
+          <p id="lock-status">Belum aktif. Atur PIN untuk mengunci aplikasi saat dibuka.</p>
+        </div>
+      </div>
+      <div class="lock-card-actions">
+        <button class="btn btn-primary" type="button" id="lock-pin-btn">Atur PIN</button>
+        <button class="btn btn-ghost" type="button" id="lock-bio-btn">Aktifkan Face ID / Biometrik</button>
+        <button class="btn btn-ghost" type="button" id="lock-now-btn" hidden>Kunci sekarang</button>
+        <button class="btn btn-danger" type="button" id="lock-off-btn" hidden>Matikan kunci</button>
+      </div>
+      <p class="form-error" id="lock-settings-error" role="alert" hidden></p>
+      <p class="settings-status" id="lock-message" role="status" aria-live="polite"></p>
+    </div>
+
     <div class="drive-card" id="drive-card">
       <div class="drive-head">
         <span class="drive-icon" aria-hidden="true">
@@ -521,6 +541,49 @@
     <div class="sheet-actions">
       <button class="btn btn-ghost" type="button" id="confirm-replace-cancel">Batal</button>
       <button class="btn btn-danger" type="button" id="confirm-replace-yes">Timpa Berkas</button>
+    </div>
+  </dialog>
+
+  <dialog class="sheet" id="pin-dialog" aria-labelledby="pin-dialog-title">
+    <div class="sheet-head">
+      <h2 id="pin-dialog-title">Atur PIN Aplikasi</h2>
+      <button class="sheet-close" type="button" id="pin-close" aria-label="Tutup atur PIN">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 6.5 11 11"/><path d="m17.5 6.5-11 11"/></svg>
+      </button>
+    </div>
+    <p class="sheet-sub">PIN 4–6 angka dipakai untuk membuka aplikasi. Jangan lupa PIN-nya karena tidak bisa dipulihkan.</p>
+    <form id="pin-form" class="sheet-form pin-form" novalidate>
+      <div class="field" id="pin-current-field" hidden>
+        <label for="pin-current">PIN saat ini</label>
+        <input id="pin-current" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="PIN saat ini">
+      </div>
+      <div class="field">
+        <label for="pin-new">PIN baru</label>
+        <input id="pin-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="4–6 angka">
+      </div>
+      <div class="field">
+        <label for="pin-confirm">Ulangi PIN baru</label>
+        <input id="pin-confirm" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="Ulangi PIN baru">
+      </div>
+      <p class="form-error" id="pin-error" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button class="btn btn-ghost" type="button" id="pin-cancel">Batal</button>
+        <button class="btn btn-primary" type="submit" id="pin-save">Simpan PIN</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="lock-screen" id="lock-screen" aria-labelledby="lock-title">
+    <div class="lock-box">
+      <img class="lock-logo" src="favicon.png" alt="">
+      <h1 id="lock-title">ArGa Terkunci</h1>
+      <p class="lock-sub" id="lock-sub">Masukkan PIN untuk membuka arsip keluarga.</p>
+      <form id="lock-form" class="lock-form" novalidate>
+        <input id="lock-pin" class="lock-pin-input" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="••••" aria-label="PIN aplikasi">
+        <p class="form-error" id="lock-error" role="alert" hidden></p>
+        <button class="btn btn-primary lock-submit" type="submit">Buka dengan PIN</button>
+      </form>
+      <button class="btn btn-ghost lock-bio-btn" id="lock-bio" type="button" hidden>Buka dengan Face ID / Biometrik</button>
     </div>
   </dialog>
 

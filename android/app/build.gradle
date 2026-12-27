@@ -32,4 +32,6 @@ android {
 dependencies {
     implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.fragment:fragment:1.6.2'
+    implementation 'androidx.biometric:biometric:1.1.0'
 }
