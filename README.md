@@ -31,7 +31,10 @@ Desain clean neumorphism biru-putih.
 - Aplikasi Android: proyek WebView di folder `android/` membungkus aplikasi web ini agar bisa dipasang sebagai APK. APK dibangun otomatis oleh GitHub Actions (`.github/workflows/android.yml`) pada setiap push ke `main` dan dipublikasikan sebagai rilis `apk-terbaru` (unduh `app-debug.apk`). Di dalam APK, berkas PDF dipratinjau lewat pdf.js, tombol Buka membuka berkas di aplikasi PDF bawaan, dan ekspor cadangan disimpan ke folder Download.
 - Publikasi web: `.github/workflows/pages.yml` mengunggah situs ke GitHub Pages pada setiap push ke `main`, sehingga aplikasi bisa dibuka sebagai tautan publik di iPhone/Android.
 
-## Menjalankan
+## Tautan publik
+
+- Web app (bisa dibuka di iPhone/Android dan dipasang ke Home Screen): https://ardian7984.github.io/ArGa-Arsip-Keluarga/
+- APK Android terbaru: https://github.com/ardian7984/ArGa-Arsip-Keluarga/releases/tag/apk-terbaru (unduh `app-debug.apk`)
 
 ## Menjalankan
 
