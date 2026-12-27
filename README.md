@@ -6,7 +6,7 @@ Desain clean neumorphism biru-putih.
 
 ## Fitur yang sudah tersedia
 
-- Beranda neumorphism biru-putih dengan search bar "Cari dokumen...", sapaan sesuai waktu ("Selamat pagi/siang/sore/malam [Nama]") yang namanya bisa diubah lewat tombol pensil, serta kartu 7 kategori berikon beserta jumlah dokumennya.
+- Beranda neumorphism biru-putih dengan search bar "Cari dokumen...", sapaan sesuai waktu ("Selamat pagi/siang/sore/malam [Nama]") yang namanya bisa diubah lewat tombol pensil, serta kartu 9 kategori berikon (termasuk Surat Berharga dan Surat Keputusan/SK) beserta jumlah dokumennya.
 - Pencarian instan di beranda; menekan Enter atau tombol cari membuka hasilnya di halaman Semua Dokumen.
 - Halaman kategori saat kartu diketuk.
 - Halaman Semua Dokumen dengan pencarian instan (nama, pemilik, tag, kategori), chip filter kategori, pengurutan Terbaru / Paling mendesak / A-Z, dan keadaan kosong yang menjelaskan kriteria serta tombol reset.

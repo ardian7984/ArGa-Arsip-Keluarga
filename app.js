@@ -45,6 +45,8 @@ const CATEGORIES = [
   { id: 'kesehatan', name: 'Kesehatan', icon: 'heart' },
   { id: 'transportasi', name: 'Transportasi', icon: 'car' },
   { id: 'sertifikat', name: 'Sertifikat', icon: 'medal' },
+  { id: 'berharga', name: 'Surat Berharga', icon: 'bond' },
+  { id: 'keputusan', name: 'Surat Keputusan (SK)', icon: 'decree' },
 ];
 
 const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((category) => [category.id, category]));
@@ -57,6 +59,8 @@ const ICONS = {
   heart: '<path d="M12 20s-7.5-4.3-7.5-9.8A4.2 4.2 0 0 1 12 7.4a4.2 4.2 0 0 1 7.5 2.8C19.5 15.7 12 20 12 20z"/><path d="M7.3 12.3h2.4l1.1-2 1.6 3.2 1.1-1.2h3.2"/>',
   car: '<path d="M4.5 16.5v-4l1.7-4.2A2 2 0 0 1 8 7h8a2 2 0 0 1 1.8 1.3l1.7 4.2v4"/><circle cx="7.5" cy="16.8" r="1.7"/><circle cx="16.5" cy="16.8" r="1.7"/><path d="M4.5 12.8h15"/>',
   medal: '<circle cx="12" cy="9" r="5.5"/><path d="m8.9 13.6-1.6 6.4 4.7-2.5 4.7 2.5-1.6-6.4"/><path d="m9.8 9.1 1.5 1.5 3-3"/>',
+  bond: '<rect x="4.5" y="4.5" width="15" height="15" rx="2"/><path d="M8 8.5h8"/><path d="M8 11.5h4.5"/><circle cx="14.8" cy="15.2" r="2.1"/><path d="m13.4 16.9-.5 2.2 1.9-.9 1.9.9-.5-2.2"/>',
+  decree: '<path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4.5"/><path d="M8.6 11.8h6.8"/><path d="M8.6 14.6h4.2"/><circle cx="15.2" cy="16.4" r="2.3"/><path d="m14.1 16.4.8.8 1.4-1.5"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
   file: '<path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4.5"/><path d="M8.8 12.5h6.4"/><path d="M8.8 16h4.2"/>',
   image: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="8.8" cy="10" r="1.5"/><path d="m5 17.5 4.3-4 3.3 3 2.4-2.2 3.5 3.2"/>',
