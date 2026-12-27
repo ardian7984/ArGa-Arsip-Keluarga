@@ -520,6 +520,7 @@ function loadMembers() {
         id: typeof member.id === 'string' && member.id ? member.id : `member-${index}`,
         name: member.name.trim().slice(0, 48),
         role: typeof member.role === 'string' ? member.role.trim().slice(0, 32) : '',
+        updatedAt: typeof member.updatedAt === 'string' ? member.updatedAt : '',
       }));
   }
   return [];
@@ -527,6 +528,48 @@ function loadMembers() {
 
 function saveMembers() {
   saveJSON(MEMBERS_KEY, members);
+}
+
+function normalizeMemberName(name) {
+  return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function sanitizeSyncedMember(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ').slice(0, 48) : '';
+  if (!name) return null;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : `member-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    role: typeof raw.role === 'string' ? raw.role.trim().slice(0, 32) : '',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+  };
+}
+
+function mergeMemberLists(localList, remoteList) {
+  const byName = new Map();
+  const add = (raw) => {
+    const member = sanitizeSyncedMember(raw);
+    if (!member) return;
+    const key = normalizeMemberName(member.name);
+    const existing = byName.get(key);
+    if (!existing) {
+      byName.set(key, member);
+      return;
+    }
+    const existingTs = existing.updatedAt ? Date.parse(existing.updatedAt) || 0 : 0;
+    const candidateTs = member.updatedAt ? Date.parse(member.updatedAt) || 0 : 0;
+    if (candidateTs > existingTs) {
+      byName.set(key, member);
+      return;
+    }
+    if (candidateTs === existingTs && !existing.role && member.role) {
+      byName.set(key, { ...existing, role: member.role });
+    }
+  };
+  for (const member of localList || []) add(member);
+  for (const member of remoteList || []) add(member);
+  return [...byName.values()];
 }
 
 function memberInitials(name) {
@@ -1934,14 +1977,19 @@ memberForm.addEventListener('submit', (event) => {
     memberName.focus();
     return;
   }
-  const duplicate = members.find((item) => item.name.toLowerCase() === name.toLowerCase());
+  const duplicate = members.find((item) => normalizeMemberName(item.name) === normalizeMemberName(name));
   if (duplicate) {
     memberError.textContent = 'Nama tersebut sudah ada di daftar anggota.';
     memberError.hidden = false;
     memberName.focus();
     return;
   }
-  members = [...members, { id: `member-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name, role }];
+  members = [...members, {
+    id: `member-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: name.replace(/\s+/g, ' '),
+    role,
+    updatedAt: new Date().toISOString(),
+  }];
   saveMembers();
   memberDialog.close();
   refreshCurrentView();
@@ -3529,6 +3577,7 @@ function buildBackupPayload(filesMap) {
       warnDays: reminder.warnDays,
     },
     docs: docs.map((doc) => ({ ...doc })),
+    members: members.map((member) => ({ ...member })),
     files: Object.fromEntries(
       [...filesMap.entries()].map(([id, blob]) => [id, { type: blob.type || 'application/octet-stream', size: blob.size }])
     ),
@@ -3634,6 +3683,11 @@ async function applyImport(data) {
   docs = nextDocs;
   saveJSON(DOCS_KEY, docs);
   await syncSearchIndex();
+
+  if (Array.isArray(data.members)) {
+    members = mergeMemberLists([], data.members);
+    saveMembers();
+  }
 
   const nextName = data.profile && typeof data.profile.name === 'string' ? data.profile.name.trim() : '';
   if (nextName) {
@@ -4210,6 +4264,13 @@ async function performDriveSync() {
   await replaceDocs(nextDocs, { fromSync: true });
   saveTombstones(tombstones);
 
+  const remoteMembers = remote && Array.isArray(remote.members) ? remote.members : [];
+  const mergedMembers = mergeMemberLists(members, remoteMembers);
+  if (JSON.stringify(mergedMembers) !== JSON.stringify(members)) {
+    members = mergedMembers;
+    saveMembers();
+  }
+
   const filesPayload = {};
   for (const [key, blob] of mergedFiles.entries()) {
     filesPayload[key] = await blobToDataUrl(blob);
@@ -4221,6 +4282,7 @@ async function performDriveSync() {
     profile: { name: profile.name },
     reminder: { urgentDays: reminder.urgentDays, warnDays: reminder.warnDays },
     docs: nextDocs,
+    members: mergedMembers,
     files: filesPayload,
     tombstones,
   };
