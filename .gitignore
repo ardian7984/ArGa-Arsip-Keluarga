@@ -3,3 +3,5 @@ android/.gradle/
 android/build/
 android/app/build/
 android/app/src/main/assets/
+android/app/arga-release.jks
+release-body.md

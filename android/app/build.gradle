@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+def argaVersionCode = (System.getenv('ARGA_VERSION_CODE') ?: '1') as Integer
+def argaVersionName = System.getenv('ARGA_VERSION_NAME') ?: '1.0'
+def argaKeystorePath = System.getenv('ARGA_KEYSTORE_PATH')
+
 android {
     namespace 'id.arga.arsipkeluarga'
     compileSdk 34
@@ -10,8 +14,19 @@ android {
         applicationId "id.arga.arsipkeluarga"
         minSdk 29
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode argaVersionCode
+        versionName argaVersionName
+    }
+
+    signingConfigs {
+        release {
+            if (argaKeystorePath) {
+                storeFile file(argaKeystorePath)
+                storePassword System.getenv('ARGA_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ARGA_KEY_ALIAS')
+                keyPassword System.getenv('ARGA_KEY_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
@@ -20,6 +35,9 @@ android {
         }
         release {
             minifyEnabled false
+            if (argaKeystorePath) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

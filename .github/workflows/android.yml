@@ -45,26 +45,74 @@ jobs:
           fi
           file "$ART" || true
 
-      - name: Build APK debug
+      - name: Tentukan versi dan siapkan penandatanganan
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "ARGA_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "ARGA_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/android/app/arga-release.jks"
+            echo "ARGA_KEYSTORE_PATH=$GITHUB_WORKSPACE/android/app/arga-release.jks" >> "$GITHUB_ENV"
+            echo "ARGA_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "ARGA_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ARGA_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "ARGA_BUILD_KIND=release" >> "$GITHUB_ENV"
+          else
+            echo "ARGA_BUILD_KIND=debug" >> "$GITHUB_ENV"
+          fi
+          {
+            echo "APK ArGa - Arsip Keluarga, dibangun otomatis dari commit terbaru."
+            echo ""
+            echo "Versi: ${VERSION_NAME} (kode ${VERSION_CODE})"
+            echo "Jenis build: ${ARGA_BUILD_KIND:-debug}"
+            echo "Commit: ${GITHUB_SHA}"
+            echo ""
+            echo "Unduh arga.apk lalu pasang di HP Android. Pembaruan berikutnya cukup dipasang di atas versi lama tanpa uninstall."
+          } > release-body.md
+
+      - name: Build APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: |
+          if [ "$ARGA_BUILD_KIND" = "release" ]; then
+            gradle assembleRelease --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
+
+      - name: Siapkan berkas APK
+        run: |
+          mkdir -p android/app/build/outputs/publish
+          if [ "$ARGA_BUILD_KIND" = "release" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/publish/arga.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/publish/arga.apk
+          fi
 
       - name: Unggah artefak
         uses: actions/upload-artifact@v4
         with:
           name: arga-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/publish/arga.apk
+
+      - name: Hapus aset APK lama di rilis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete-asset apk-terbaru app-debug.apk --yes >/dev/null 2>&1 || true
 
       - name: Publikasikan rilis APK terbaru
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-terbaru
           name: ArGa - APK terbaru
-          body: |
-            APK debug ArGa - Arsip Keluarga, dibangun otomatis dari commit terbaru.
-
-            Unduh di bawah ini lalu pasang di HP Android (izinkan pemasangan dari sumber tidak dikenal bila diminta).
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+          body_path: release-body.md
+          files: android/app/build/outputs/publish/arga.apk
           overwrite_files: true
           make_latest: true
           fail_on_unmatched_files: true

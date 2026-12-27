@@ -418,6 +418,24 @@
       <p class="settings-status" id="drive-message" role="status" aria-live="polite"></p>
     </div>
 
+    <div class="update-card" id="update-card">
+      <div class="update-head">
+        <span class="update-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v9"/><path d="m8.2 9.6 3.8 3.8 3.8-3.8"/><path d="M5 19h14"/></svg>
+        </span>
+        <div class="update-text">
+          <strong>Versi Aplikasi</strong>
+          <p id="app-version">Memeriksa versi terpasang...</p>
+        </div>
+      </div>
+      <div class="update-actions">
+        <button class="btn btn-ghost" type="button" id="update-check">Periksa pembaruan</button>
+        <a class="btn btn-primary" id="update-download" href="https://github.com/ardian7984/ArGa-Arsip-Keluarga/releases/tag/apk-terbaru" target="_blank" rel="noopener" hidden>Unduh APK terbaru</a>
+      </div>
+      <p class="form-error" id="update-error" role="alert" hidden></p>
+      <p class="settings-status" id="update-status" role="status" aria-live="polite"></p>
+    </div>
+
     <div class="settings-actions">
       <button class="settings-action" type="button" id="theme-toggle" aria-pressed="false">
         <span class="settings-action-icon" aria-hidden="true">

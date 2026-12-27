@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
@@ -238,6 +239,26 @@ public class MainActivity extends FragmentActivity {
     }
 
     private class Bridge {
+        @JavascriptInterface
+        public String getVersionName() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.versionName == null ? "" : info.versionName;
+            } catch (Exception error) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public long getVersionCode() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.getLongVersionCode();
+            } catch (Exception error) {
+                return 0;
+            }
+        }
+
         @JavascriptInterface
         public boolean biometricAvailable() {
             try {

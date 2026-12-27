@@ -15,6 +15,8 @@ const DRIVE_FOLDER_NAME = 'ArGa - Arsip Keluarga';
 const DRIVE_FILE_NAME = 'arga-arsip.json';
 const DRIVE_AUTH_PAGE = 'https://ardian7984.github.io/ArGa-Arsip-Keluarga/drive-auth.html';
 const DRIVE_ONBOARD_KEY = 'arga.drive.onboarded.v1';
+const APP_RELEASE_REPO = 'ardian7984/ArGa-Arsip-Keluarga';
+const APP_RELEASE_TAG = 'apk-terbaru';
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const SEARCH_FP_KEY = 'arga.search.v1.fp';
 const NAME_MIGRATION_KEY = 'arga.names.wijaya.v1';
@@ -3660,6 +3662,7 @@ settingsBtn.addEventListener('click', () => {
   applyRemindFormatUi();
   refreshDriveUi();
   refreshLockUi();
+  checkAppUpdate();
   if (!isAndroidApp()) loadGisScript().catch(() => {});
   settingsDialog.showModal();
 });
@@ -4912,6 +4915,100 @@ function applyShortcutFromUrl() {
 window.__argaShortcut = (action) => {
   applyShortcut(action);
 };
+
+/* Pemeriksaan versi aplikasi */
+
+const appVersionText = document.getElementById('app-version');
+const updateCheckBtn = document.getElementById('update-check');
+const updateDownloadLink = document.getElementById('update-download');
+const updateError = document.getElementById('update-error');
+const updateStatus = document.getElementById('update-status');
+
+function getInstalledAppVersion() {
+  if (isAndroidApp() && window.ArGaAndroid && typeof window.ArGaAndroid.getVersionName === 'function') {
+    try {
+      const name = String(window.ArGaAndroid.getVersionName() || '');
+      const code = Number(window.ArGaAndroid.getVersionCode() || 0);
+      if (name || code) {
+        return { name: name || String(code), code: Number.isFinite(code) ? code : 0, isApk: true };
+      }
+    } catch (error) {
+      // lanjut sebagai PWA web
+    }
+  }
+  return { name: '', code: 0, isApk: false };
+}
+
+function setUpdateError(message) {
+  if (!updateError) return;
+  if (!message) {
+    updateError.hidden = true;
+    updateError.textContent = '';
+    return;
+  }
+  updateError.textContent = message;
+  updateError.hidden = false;
+}
+
+function describeInstalledVersion(version) {
+  return version.isApk
+    ? `Terpasang: versi ${version.name} (kode ${version.code}).`
+    : 'Terpasang: PWA web (belum terpasang sebagai APK).';
+}
+
+async function checkAppUpdate() {
+  if (!appVersionText) return;
+  const installed = getInstalledAppVersion();
+  appVersionText.textContent = describeInstalledVersion(installed);
+  setUpdateError('');
+  if (updateStatus) updateStatus.textContent = 'Memeriksa pembaruan...';
+  if (updateCheckBtn) updateCheckBtn.disabled = true;
+  try {
+    const response = await fetch(`https://api.github.com/repos/${APP_RELEASE_REPO}/releases/tags/${APP_RELEASE_TAG}`, {
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+    });
+    if (!response.ok) throw new Error(`status-${response.status}`);
+    const data = await response.json();
+    const body = typeof data.body === 'string' ? data.body : '';
+    const match = /Versi:\s*([^\s(]+)\s*\(kode\s*(\d+)\)/i.exec(body);
+    const releaseName = match ? match[1] : (data.tag_name || 'terbaru');
+    const releaseCode = match ? Number(match[2]) : 0;
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const apkAsset = assets.find((asset) => typeof asset.name === 'string' && asset.name.toLowerCase().endsWith('.apk'));
+    if (updateDownloadLink) {
+      updateDownloadLink.href = apkAsset && apkAsset.browser_download_url
+        ? apkAsset.browser_download_url
+        : (data.html_url || updateDownloadLink.href);
+      updateDownloadLink.hidden = false;
+      updateDownloadLink.textContent = apkAsset ? 'Unduh APK terbaru' : 'Buka halaman rilis';
+    }
+    if (!installed.isApk) {
+      appVersionText.textContent = describeInstalledVersion(installed);
+      if (updateStatus) {
+        updateStatus.textContent = releaseCode
+          ? `Rilis APK terbaru di GitHub: versi ${releaseName} (kode ${releaseCode}).`
+          : 'Rilis APK terbaru tersedia di GitHub.';
+      }
+    } else if (!releaseCode) {
+      throw new Error('versi-rilis');
+    } else if (releaseCode > installed.code) {
+      appVersionText.textContent = `Terpasang: versi ${installed.name} (kode ${installed.code}). Versi baru tersedia: ${releaseName} (kode ${releaseCode}).`;
+      if (updateStatus) updateStatus.textContent = 'Ada pembaruan. Tekan Unduh APK terbaru lalu pasang di atas versi lama tanpa uninstall.';
+    } else {
+      appVersionText.textContent = `Terpasang: versi ${installed.name} (kode ${installed.code}). Rilis terbaru: ${releaseName} (kode ${releaseCode}).`;
+      if (updateStatus) updateStatus.textContent = 'Aplikasi sudah versi terbaru.';
+    }
+  } catch (error) {
+    appVersionText.textContent = describeInstalledVersion(installed);
+    if (updateStatus) updateStatus.textContent = '';
+    setUpdateError('Gagal memeriksa pembaruan. Periksa koneksi internet lalu coba lagi.');
+  } finally {
+    if (updateCheckBtn) updateCheckBtn.disabled = false;
+  }
+}
+
+if (updateCheckBtn) updateCheckBtn.addEventListener('click', checkAppUpdate);
 
 for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog, viewDialog, driveCodeDialog, driveOnboardDialog]) {
   dialog.addEventListener('click', (event) => {
