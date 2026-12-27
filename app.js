@@ -16,7 +16,8 @@ const DRIVE_FILE_NAME = 'arga-arsip.json';
 const DRIVE_AUTH_PAGE = 'https://ardian7984.github.io/ArGa-Arsip-Keluarga/drive-auth.html';
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const SEARCH_FP_KEY = 'arga.search.v1.fp';
-const DEFAULT_NAME = 'Aditya Frilly Hermawan';
+const NAME_MIGRATION_KEY = 'arga.names.wijaya.v1';
+const DEFAULT_NAME = 'Ardian Wijaya';
 const FILE_DB = 'arga-files';
 const FILE_STORE = 'files';
 const SEARCH_STORE = 'search';
@@ -70,16 +71,16 @@ const EXPIRY_RULES = [
 ];
 
 const SAMPLE_DOCS = [
-  { id: 'doc-1', name: 'KTP', owner: 'Aditya Frilly Hermawan', category: 'identitas', type: 'image', tags: ['ktp', 'identitas'], daysAgo: 420, years: null },
-  { id: 'doc-2', name: 'SIM C', owner: 'Aditya Frilly Hermawan', category: 'identitas', type: 'image', tags: ['sim', 'kendaraan'], daysAgo: 210, years: 5 },
-  { id: 'doc-3', name: 'Kartu Keluarga', owner: 'Keluarga Hermawan', category: 'identitas', type: 'pdf', tags: ['kk', 'kependudukan'], daysAgo: 900, years: null },
-  { id: 'doc-4', name: 'Buku Tabungan', owner: 'Aditya Frilly Hermawan', category: 'keuangan', type: 'pdf', tags: ['bank', 'tabungan'], daysAgo: 760, years: null },
-  { id: 'doc-5', name: 'Sertifikat Rumah', owner: 'Aditya Frilly Hermawan', category: 'properti', type: 'pdf', tags: ['shm', 'rumah'], daysAgo: 1300, years: null },
-  { id: 'doc-6', name: 'Ijazah S1', owner: 'Aditya Frilly Hermawan', category: 'pendidikan', type: 'pdf', tags: ['ijazah', 'kuliah'], daysAgo: 1500, years: null },
-  { id: 'doc-7', name: 'Transkrip Nilai', owner: 'Aditya Frilly Hermawan', category: 'pendidikan', type: 'pdf', tags: ['transkrip', 'nilai'], daysAgo: 1490, years: null },
-  { id: 'doc-8', name: 'Kartu BPJS', owner: 'Aditya Frilly Hermawan', category: 'kesehatan', type: 'image', tags: ['bpjs', 'asuransi'], daysAgo: 1100, years: null },
-  { id: 'doc-9', name: 'STNK Honda Beat', owner: 'Aditya Frilly Hermawan', category: 'transportasi', type: 'image', tags: ['stnk', 'motor'], daysAgo: 340, years: 1 },
-  { id: 'doc-10', name: 'Sertifikat Pelatihan', owner: 'Aditya Frilly Hermawan', category: 'sertifikat', type: 'pdf', tags: ['pelatihan', 'kursus'], daysAgo: 600, years: null },
+  { id: 'doc-1', name: 'KTP', owner: 'Ardian Wijaya', category: 'identitas', type: 'image', tags: ['ktp', 'identitas'], daysAgo: 420, years: null },
+  { id: 'doc-2', name: 'SIM C', owner: 'Ardian Wijaya', category: 'identitas', type: 'image', tags: ['sim', 'kendaraan'], daysAgo: 210, years: 5 },
+  { id: 'doc-3', name: 'Kartu Keluarga', owner: 'Keluarga Wijaya', category: 'identitas', type: 'pdf', tags: ['kk', 'kependudukan'], daysAgo: 900, years: null },
+  { id: 'doc-4', name: 'Buku Tabungan', owner: 'Ardian Wijaya', category: 'keuangan', type: 'pdf', tags: ['bank', 'tabungan'], daysAgo: 760, years: null },
+  { id: 'doc-5', name: 'Sertifikat Rumah', owner: 'Ardian Wijaya', category: 'properti', type: 'pdf', tags: ['shm', 'rumah'], daysAgo: 1300, years: null },
+  { id: 'doc-6', name: 'Ijazah S1', owner: 'Ardian Wijaya', category: 'pendidikan', type: 'pdf', tags: ['ijazah', 'kuliah'], daysAgo: 1500, years: null },
+  { id: 'doc-7', name: 'Transkrip Nilai', owner: 'Ardian Wijaya', category: 'pendidikan', type: 'pdf', tags: ['transkrip', 'nilai'], daysAgo: 1490, years: null },
+  { id: 'doc-8', name: 'Kartu BPJS', owner: 'Ardian Wijaya', category: 'kesehatan', type: 'image', tags: ['bpjs', 'asuransi'], daysAgo: 1100, years: null },
+  { id: 'doc-9', name: 'STNK Honda Beat', owner: 'Ardian Wijaya', category: 'transportasi', type: 'image', tags: ['stnk', 'motor'], daysAgo: 340, years: 1 },
+  { id: 'doc-10', name: 'Sertifikat Pelatihan', owner: 'Ardian Wijaya', category: 'sertifikat', type: 'pdf', tags: ['pelatihan', 'kursus'], daysAgo: 600, years: null },
 ];
 
 function startOfToday() {
@@ -609,6 +610,64 @@ function greetingText() {
   if (hour >= 15 && hour < 18) return 'Selamat sore';
   return 'Selamat malam';
 }
+
+function migrateLegacyNames() {
+  try {
+    if (localStorage.getItem(NAME_MIGRATION_KEY)) return;
+    const legacy = {
+      'Aditya Frilly Hermawan': 'Ardian Wijaya',
+      'Keluarga Hermawan': 'Keluarga Wijaya',
+    };
+    const rename = (value) => {
+      if (typeof value !== 'string') return value;
+      const trimmed = value.trim();
+      return legacy[trimmed] || value;
+    };
+
+    const rawDocs = loadJSON(DOCS_KEY, null);
+    if (Array.isArray(rawDocs)) {
+      const nowIso = new Date().toISOString();
+      let changed = false;
+      const nextDocs = rawDocs.map((doc) => {
+        if (!doc || typeof doc !== 'object') return doc;
+        const owner = rename(doc.owner);
+        if (owner !== doc.owner) {
+          changed = true;
+          return { ...doc, owner, updatedAt: nowIso };
+        }
+        return doc;
+      });
+      if (changed) saveJSON(DOCS_KEY, nextDocs);
+    }
+
+    const rawMembers = loadJSON(MEMBERS_KEY, null);
+    if (Array.isArray(rawMembers)) {
+      let changed = false;
+      const nextMembers = rawMembers.map((member) => {
+        if (!member || typeof member !== 'object') return member;
+        const name = rename(member.name);
+        if (name !== member.name) {
+          changed = true;
+          return { ...member, name };
+        }
+        return member;
+      });
+      if (changed) saveJSON(MEMBERS_KEY, nextMembers);
+    }
+
+    const rawProfile = loadJSON(PROFILE_KEY, null);
+    if (rawProfile && typeof rawProfile === 'object') {
+      const name = rename(rawProfile.name);
+      if (name !== rawProfile.name) saveJSON(PROFILE_KEY, { ...rawProfile, name });
+    }
+
+    localStorage.setItem(NAME_MIGRATION_KEY, '1');
+  } catch (error) {
+    // Gagal migrasi nama: biarkan data apa adanya.
+  }
+}
+
+migrateLegacyNames();
 
 let docs = loadDocs();
 let members = loadMembers();
