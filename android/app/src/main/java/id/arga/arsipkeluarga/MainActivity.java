@@ -1,12 +1,16 @@
 package id.arga.arsipkeluarga;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Base64;
@@ -19,6 +23,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.annotation.NonNull;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
@@ -35,15 +40,19 @@ import java.io.OutputStream;
 public class MainActivity extends FragmentActivity {
     private static final String START_URL = "https://appassets.androidplatform.net/assets/www/index.html";
     private static final int FILE_CHOOSER_REQUEST = 1001;
+    private static final int NOTIFICATION_PERMISSION_REQUEST = 1002;
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingTokenJs;
     private String pendingShortcutJs;
+    private String pendingOpenDocJs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ReminderHelper.ensureChannel(this);
+        ReminderWorker.ensureDailyWork(this);
 
         webView = new WebView(this);
         setContentView(webView);
@@ -101,6 +110,11 @@ public class MainActivity extends FragmentActivity {
                     pendingShortcutJs = null;
                     view.evaluateJavascript(js, null);
                 }
+                if (pendingOpenDocJs != null) {
+                    String js = pendingOpenDocJs;
+                    pendingOpenDocJs = null;
+                    view.evaluateJavascript(js, null);
+                }
             }
         });
 
@@ -131,6 +145,7 @@ public class MainActivity extends FragmentActivity {
         }
         handleOAuthIntent(getIntent());
         handleShortcutIntent(getIntent());
+        handleOpenDocIntent(getIntent());
     }
 
     @Override
@@ -139,6 +154,25 @@ public class MainActivity extends FragmentActivity {
         setIntent(intent);
         handleOAuthIntent(intent);
         handleShortcutIntent(intent);
+        handleOpenDocIntent(intent);
+    }
+
+    private void handleOpenDocIntent(Intent intent) {
+        if (intent == null) return;
+        String docId = intent.getStringExtra(ReminderHelper.EXTRA_DOC_ID);
+        if (docId == null || docId.isEmpty()) return;
+        intent.removeExtra(ReminderHelper.EXTRA_DOC_ID);
+        intent.setAction(null);
+        try {
+            String js = "window.__argaOpenDoc && window.__argaOpenDoc(" + JSONObject.quote(docId) + ")";
+            if (webView != null && webView.getUrl() != null) {
+                webView.evaluateJavascript(js, null);
+            } else {
+                pendingOpenDocJs = js;
+            }
+        } catch (Exception ignored) {
+            // Gagal mengirim id dokumen dari notifikasi.
+        }
     }
 
     private void handleShortcutIntent(Intent intent) {
@@ -229,6 +263,27 @@ public class MainActivity extends FragmentActivity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            deliverNotifyPermission(granted);
+        }
+    }
+
+    private void deliverNotifyPermission(boolean granted) {
+        try {
+            String js = "window.__argaNotifyPermission && window.__argaNotifyPermission("
+                + (granted ? "true" : "false") + ")";
+            if (webView != null) {
+                webView.post(() -> webView.evaluateJavascript(js, null));
+            }
+        } catch (Exception ignored) {
+            // Gagal mengirim status izin ke halaman.
+        }
+    }
+
+    @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
@@ -239,6 +294,66 @@ public class MainActivity extends FragmentActivity {
     }
 
     private class Bridge {
+        @JavascriptInterface
+        public String notificationPermissionStatus() {
+            if (Build.VERSION.SDK_INT >= 33) {
+                return ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                    == PackageManager.PERMISSION_GRANTED ? "granted" : "default";
+            }
+            return ReminderHelper.canPostNotifications(MainActivity.this) ? "granted" : "denied";
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED) {
+                        deliverNotifyPermission(true);
+                        return;
+                    }
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION_REQUEST);
+                } else {
+                    deliverNotifyPermission(ReminderHelper.canPostNotifications(MainActivity.this));
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getReminderNotified() {
+            SharedPreferences prefs = getSharedPreferences(ReminderHelper.PREFS_NAME, MODE_PRIVATE);
+            return prefs.getString(ReminderHelper.KEY_NOTIFIED, "");
+        }
+
+        @JavascriptInterface
+        public void resetReminderNotified() {
+            SharedPreferences prefs = getSharedPreferences(ReminderHelper.PREFS_NAME, MODE_PRIVATE);
+            prefs.edit().putString(ReminderHelper.KEY_NOTIFIED, "").apply();
+            String raw = prefs.getString(ReminderHelper.KEY_SNAPSHOT, "");
+            if (raw != null && !raw.isEmpty()) ReminderWorker.enqueueImmediate(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void saveReminderSnapshot(String json) {
+            SharedPreferences prefs = getSharedPreferences(ReminderHelper.PREFS_NAME, MODE_PRIVATE);
+            String previous = prefs.getString(ReminderHelper.KEY_SNAPSHOT, "");
+            prefs.edit().putString(ReminderHelper.KEY_SNAPSHOT, json).apply();
+            ReminderWorker.ensureDailyWork(getApplicationContext());
+            if (!json.equals(previous)) ReminderWorker.enqueueImmediate(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void showTestNotification() {
+            ReminderHelper.ensureChannel(MainActivity.this);
+            ReminderHelper.notify(
+                MainActivity.this,
+                999001,
+                "ArGa - Uji Notifikasi",
+                "Notifikasi pengingat berjalan. Dokumen yang mendekati masa habis akan diingatkan di sini.",
+                ""
+            );
+        }
+
         @JavascriptInterface
         public String getVersionName() {
             try {

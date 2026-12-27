@@ -1331,7 +1331,107 @@ reminderPanel.addEventListener('click', (event) => {
   if (row) goToDoc(row.dataset.docId);
 });
 
+let nativeNotifyResolve = null;
+let nativeNotifyTimer = null;
+
+function nativeNotificationsAvailable() {
+  return isAndroidApp() && window.ArGaAndroid
+    && typeof window.ArGaAndroid.saveReminderSnapshot === 'function';
+}
+
+function nativeNotificationState() {
+  try {
+    return String(window.ArGaAndroid.notificationPermissionStatus() || 'default');
+  } catch (error) {
+    return 'default';
+  }
+}
+
+window.__argaNotifyPermission = (granted) => {
+  const resolve = nativeNotifyResolve;
+  nativeNotifyResolve = null;
+  if (nativeNotifyTimer) {
+    clearTimeout(nativeNotifyTimer);
+    nativeNotifyTimer = null;
+  }
+  if (resolve) resolve(Boolean(granted));
+};
+
+function requestNativeNotifyPermission() {
+  if (!nativeNotificationsAvailable()) return Promise.resolve(false);
+  if (nativeNotificationState() === 'granted') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    nativeNotifyResolve = resolve;
+    try {
+      window.ArGaAndroid.requestNotificationPermission();
+    } catch (error) {
+      nativeNotifyResolve = null;
+      resolve(false);
+      return;
+    }
+    nativeNotifyTimer = setTimeout(() => {
+      if (nativeNotifyResolve === resolve) {
+        nativeNotifyResolve = null;
+        nativeNotifyTimer = null;
+        resolve(nativeNotificationState() === 'granted');
+      }
+    }, 60000);
+  });
+}
+
+function resetNativeReminderNotified() {
+  if (!nativeNotificationsAvailable()) return;
+  try {
+    if (typeof window.ArGaAndroid.resetReminderNotified === 'function') {
+      window.ArGaAndroid.resetReminderNotified();
+    }
+  } catch (error) {
+    // abaikan bila jembatan gagal
+  }
+}
+
+function syncNativeReminders() {
+  if (!nativeNotificationsAvailable()) return;
+  try {
+    const notifiedRaw = typeof window.ArGaAndroid.getReminderNotified === 'function'
+      ? window.ArGaAndroid.getReminderNotified()
+      : '';
+    if (notifiedRaw) {
+      try {
+        const parsed = JSON.parse(notifiedRaw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          reminder = { ...reminder, notified: parsed };
+          saveJSON(REMINDER_KEY, reminder);
+        }
+      } catch (error) {
+        // notified rusak: abaikan
+      }
+    }
+    const items = reminderItems();
+    const all = [...items.expired, ...items.urgent, ...items.warn, ...(items.annual || [])];
+    const snapshotItems = all.map(({ doc, info }) => ({
+      id: doc.id,
+      stage: info.expired ? 'expired' : `${info.level}-${info.date.getFullYear()}-${info.date.getMonth() + 1}-${info.date.getDate()}`,
+      title: 'ArGa - Pengingat Dokumen',
+      body: notifyBody(doc, info),
+    }));
+    window.ArGaAndroid.saveReminderSnapshot(JSON.stringify({
+      enabled: Boolean(reminder.notify),
+      items: snapshotItems,
+    }));
+  } catch (error) {
+    // Jembatan native gagal: abaikan
+  }
+}
+
 function notifyStatusText() {
+  if (nativeNotificationsAvailable()) {
+    const state = nativeNotificationState();
+    if (reminder.notify) return 'Aktif. Notifikasi Android muncul saat dokumen mendekati masa habis.';
+    if (state === 'denied') return 'Izin notifikasi diblokir. Aktifkan lewat pengaturan aplikasi Android.';
+    if (state === 'granted') return 'Izin diberikan. Tekan Aktifkan untuk memulai.';
+    return 'Belum diatur. Izin notifikasi Android akan diminta saat diaktifkan.';
+  }
   if (!('Notification' in window)) return 'Notifikasi tidak didukung browser ini.';
   const permission = Notification.permission;
   if (permission === 'denied') return 'Izin notifikasi diblokir. Aktifkan lewat pengaturan browser/situs.';
@@ -1341,6 +1441,14 @@ function notifyStatusText() {
 }
 
 function refreshNotifyUi() {
+  if (nativeNotificationsAvailable()) {
+    notifyStatus.textContent = notifyStatusText();
+    const active = Boolean(reminder.notify);
+    notifyToggle.textContent = active ? 'Nonaktifkan' : 'Aktifkan';
+    notifyToggle.disabled = false;
+    notifyToggle.hidden = false;
+    return;
+  }
   notifyStatus.textContent = notifyStatusText();
   const available = 'Notification' in window;
   const active = available && Notification.permission === 'granted' && reminder.notify;
@@ -1484,6 +1592,10 @@ function runNotifications() {
 }
 
 function refreshReminders() {
+  if (nativeNotificationsAvailable()) {
+    syncNativeReminders();
+    return;
+  }
   if (swNotificationsActive()) {
     syncNotifiedFromSw();
     scheduleBackgroundReminders();
@@ -1509,6 +1621,22 @@ async function ensureSwReady() {
 
 async function testNotification() {
   reminderError.hidden = true;
+  if (nativeNotificationsAvailable()) {
+    const granted = await requestNativeNotifyPermission();
+    if (!granted) {
+      reminderError.textContent = 'Izin notifikasi belum diberikan. Aktifkan dulu notifikasi Android.';
+      reminderError.hidden = false;
+      return;
+    }
+    try {
+      window.ArGaAndroid.showTestNotification();
+      notifyStatus.textContent = 'Notifikasi uji dikirim.';
+    } catch (error) {
+      reminderError.textContent = 'Notifikasi uji tidak bisa ditampilkan.';
+      reminderError.hidden = false;
+    }
+    return;
+  }
   if (!('Notification' in window)) {
     reminderError.textContent = 'Notifikasi tidak didukung browser ini.';
     reminderError.hidden = false;
@@ -1570,6 +1698,28 @@ reminderClose.addEventListener('click', () => reminderDialog.close());
 reminderCancel.addEventListener('click', () => reminderDialog.close());
 
 notifyToggle.addEventListener('click', async () => {
+  if (nativeNotificationsAvailable()) {
+    reminderError.hidden = true;
+    if (reminder.notify) {
+      reminder = { ...reminder, notify: false };
+      saveJSON(REMINDER_KEY, reminder);
+      syncNativeReminders();
+      refreshNotifyUi();
+      return;
+    }
+    const granted = await requestNativeNotifyPermission();
+    if (granted) {
+      resetNativeReminderNotified();
+      reminder = { ...reminder, notify: true, notified: {} };
+      saveJSON(REMINDER_KEY, reminder);
+      syncNativeReminders();
+    } else {
+      reminderError.textContent = 'Izin notifikasi ditolak. Aktifkan lewat pengaturan aplikasi Android.';
+      reminderError.hidden = false;
+    }
+    refreshNotifyUi();
+    return;
+  }
   if (!('Notification' in window)) return;
   const active = Notification.permission === 'granted' && reminder.notify;
   if (active) {
@@ -1617,6 +1767,7 @@ reminderForm.addEventListener('submit', (event) => {
     return;
   }
 
+  resetNativeReminderNotified();
   reminder = { ...reminder, urgentDays: urgent, warnDays: warn, dismissed: '', notified: {} };
   saveJSON(REMINDER_KEY, reminder);
   reminderDialog.close();
@@ -4707,7 +4858,11 @@ function showLockScreen() {
 function hideLockScreen() {
   showLockScreenError('');
   if (lockScreen && lockScreen.open) lockScreen.close();
-  if (pendingShortcut) {
+  if (pendingOpenDoc) {
+    const docId = pendingOpenDoc;
+    pendingOpenDoc = '';
+    setTimeout(() => openDocumentFromNotification(docId), 80);
+  } else if (pendingShortcut) {
     const action = pendingShortcut;
     pendingShortcut = '';
     setTimeout(() => applyShortcut(action), 80);
@@ -4976,6 +5131,22 @@ function applyShortcutFromUrl() {
 
 window.__argaShortcut = (action) => {
   applyShortcut(action);
+};
+
+let pendingOpenDoc = '';
+
+function openDocumentFromNotification(docId) {
+  const id = String(docId || '').trim();
+  if (!id) return;
+  if (lockActive() && lockScreen && lockScreen.open) {
+    pendingOpenDoc = id;
+    return;
+  }
+  location.hash = `#/dokumen/${encodeURIComponent(id)}`;
+}
+
+window.__argaOpenDoc = (docId) => {
+  openDocumentFromNotification(docId);
 };
 
 /* Pemeriksaan versi aplikasi */
