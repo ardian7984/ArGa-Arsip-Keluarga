@@ -5818,7 +5818,314 @@ window.addEventListener('resize', () => {
   }
 });
 
-for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog, viewDialog, driveCodeDialog, driveOnboardDialog]) {
+/* Ekspor daftar dokumen ke PDF */
+
+const pdfExportBtn = document.getElementById('export-pdf-btn');
+const pdfDialog = document.getElementById('pdf-dialog');
+const pdfClose = document.getElementById('pdf-close');
+const pdfCancel = document.getElementById('pdf-cancel');
+const pdfForm = document.getElementById('pdf-form');
+const pdfGroup = document.getElementById('pdf-group');
+const pdfExpiredOnly = document.getElementById('pdf-expired-only');
+const pdfError = document.getElementById('pdf-error');
+
+function pdfSafeText(value) {
+  const map = {
+    '\u2013': '-',
+    '\u2014': '-',
+    '\u2018': "'",
+    '\u2019': "'",
+    '\u201c': '"',
+    '\u201d': '"',
+    '\u2026': '...',
+    '\u00a0': ' ',
+    '\u2022': '-',
+  };
+  let out = '';
+  for (const ch of String(value == null ? '' : value)) {
+    if (map[ch]) {
+      out += map[ch];
+      continue;
+    }
+    const code = ch.codePointAt(0);
+    if (code === 9 || code === 10 || code === 13) out += ' ';
+    else if (code >= 32 && code <= 255) out += ch;
+    else if (code > 255) out += '?';
+  }
+  return out;
+}
+
+function pdfEscape(value) {
+  return pdfSafeText(value).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+}
+
+function pdfFit(value, maxChars) {
+  const safe = pdfSafeText(value).replace(/\s+/g, ' ').trim();
+  if (safe.length <= maxChars) return safe;
+  return `${safe.slice(0, Math.max(1, maxChars - 3)).trimEnd()}...`;
+}
+
+function pdfDocStatus(doc) {
+  const info = expiryInfo(doc);
+  if (!info) return { expiry: 'Seumur hidup', status: 'Aman' };
+  const expiry = formatDateText(info.date);
+  if (info.expired) return { expiry, status: 'Kadaluarsa' };
+  if (info.days <= reminder.warnDays) return { expiry, status: 'Hampir habis' };
+  return { expiry, status: 'Aman' };
+}
+
+function buildDocumentsPdf(options = {}) {
+  const groupBy = options.groupBy === 'category' ? 'category' : 'member';
+  const expiredOnly = Boolean(options.expiredOnly);
+  const selected = docs.filter((doc) => {
+    if (!expiredOnly) return true;
+    const info = expiryInfo(doc);
+    return Boolean(info && info.expired);
+  });
+  const sorted = selected.slice().sort((a, b) => {
+    const ta = urgencyTs(a);
+    const tb = urgencyTs(b);
+    if (ta !== tb) return ta - tb;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
+  });
+
+  const pageWidth = 595.28;
+  const pageHeight = 841.89;
+  const marginX = 40;
+  const tableWidth = 515;
+  const colWidths = [210, 125, 85, 95];
+  const colX = [marginX];
+  for (let i = 0; i < colWidths.length - 1; i += 1) colX.push(colX[i] + colWidths[i]);
+  const bottomY = 44;
+  const topY = pageHeight - 48;
+  const dateLabel = new Date().toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const pages = [];
+  let content = [];
+  let y = topY;
+  let activeGroupTitle = '';
+
+  const addText = (x, baseline, text, size, bold) => {
+    content.push(`BT ${bold ? '/F2' : '/F1'} ${size} Tf 1 0 0 1 ${x.toFixed(2)} ${baseline.toFixed(2)} Tm (${pdfEscape(text)}) Tj ET`);
+  };
+  const fillRect = (x, bottom, w, h, rgb) => {
+    content.push(`${rgb} rg ${x.toFixed(2)} ${bottom.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f 0 0 0 rg`);
+  };
+  const strokeLine = (x1, lineY, x2, gray, width) => {
+    content.push(`${gray} G ${width} w ${x1.toFixed(2)} ${lineY.toFixed(2)} m ${x2.toFixed(2)} ${lineY.toFixed(2)} l S`);
+  };
+
+  const beginPage = () => {
+    content = [];
+    pages.push(content);
+    y = topY;
+    addText(marginX, y, 'ArGa - Daftar Dokumen Keluarga', 18, true);
+    y -= 20;
+    addText(marginX, y, `Dicetak: ${dateLabel}`, 10, false);
+    y -= 15;
+    const filterLabel = expiredOnly ? 'Hanya dokumen kadaluarsa' : 'Semua dokumen';
+    const groupLabel = groupBy === 'category' ? 'kategori' : 'anggota keluarga';
+    addText(marginX, y, `${filterLabel} - ${sorted.length} dokumen - dikelompokkan per ${groupLabel}`, 9, false);
+    y -= 12;
+    strokeLine(marginX, y + 2, pageWidth - marginX, 0.55, 0.9);
+    y -= 18;
+  };
+
+  const drawTableHeader = () => {
+    fillRect(marginX, y - 5, tableWidth, 18, '0.90 0.93 0.97');
+    addText(colX[0] + 4, y, 'Nama Dokumen', 9, true);
+    addText(colX[1] + 4, y, 'Pemilik', 9, true);
+    addText(colX[2] + 4, y, 'Kadaluarsa', 9, true);
+    addText(colX[3] + 4, y, 'Status', 9, true);
+    strokeLine(marginX, y - 5, marginX + tableWidth, 0.82, 0.5);
+    y -= 20;
+  };
+
+  const drawRow = (doc) => {
+    const { expiry, status } = pdfDocStatus(doc);
+    addText(colX[0] + 4, y, pdfFit(doc.name || 'Tanpa nama', 44), 9, false);
+    addText(colX[1] + 4, y, pdfFit(doc.owner || '-', 26), 9, false);
+    addText(colX[2] + 4, y, pdfFit(expiry, 17), 9, false);
+    addText(colX[3] + 4, y, pdfFit(status, 19), 9, status === 'Kadaluarsa');
+    strokeLine(marginX, y - 5, marginX + tableWidth, 0.88, 0.4);
+    y -= 22;
+  };
+
+  const ensureSpace = (needed) => {
+    if (y - needed >= bottomY) return false;
+    beginPage();
+    if (activeGroupTitle) {
+      addText(marginX, y, `${activeGroupTitle} (lanjutan)`, 11, true);
+      y -= 16;
+      drawTableHeader();
+    }
+    return true;
+  };
+
+  beginPage();
+  if (!sorted.length) {
+    addText(marginX, y, 'Tidak ada dokumen yang sesuai dengan pilihan ini.', 10, false);
+  } else {
+    const groups = new Map();
+    for (const doc of sorted) {
+      let key;
+      let title;
+      if (groupBy === 'category') {
+        const category = CATEGORY_MAP[doc.category];
+        key = doc.category || 'lainnya';
+        title = category ? category.name : 'Lainnya';
+      } else {
+        const owner = String(doc.owner || '').trim();
+        key = owner.toLowerCase() || 'tanpa-pemilik';
+        title = owner || 'Tanpa pemilik';
+      }
+      if (!groups.has(key)) groups.set(key, { title, docs: [] });
+      groups.get(key).docs.push(doc);
+    }
+    const groupList = [...groups.values()].sort((a, b) => (
+      a.title.localeCompare(b.title, 'id', { sensitivity: 'base' })
+    ));
+    for (const group of groupList) {
+      activeGroupTitle = group.title;
+      if (y - 60 < bottomY) {
+        activeGroupTitle = '';
+        ensureSpace(60);
+        activeGroupTitle = group.title;
+      }
+      addText(marginX, y, `${group.title} (${group.docs.length} dokumen)`, 11, true);
+      y -= 18;
+      drawTableHeader();
+      for (const doc of group.docs) {
+        ensureSpace(24);
+        drawRow(doc);
+      }
+      y -= 10;
+    }
+  }
+
+  const totalPages = pages.length;
+  pages.forEach((page, index) => {
+    page.push(`BT /F1 8 Tf 1 0 0 1 ${marginX.toFixed(2)} 28 Tm (${pdfEscape(`ArGa - Arsip Keluarga - Halaman ${index + 1} dari ${totalPages}`)}) Tj ET`);
+  });
+
+  const pageIds = [];
+  const pageObjects = [];
+  let nextId = 5;
+  for (const page of pages) {
+    const pageId = nextId;
+    const contentId = nextId + 1;
+    nextId += 2;
+    pageIds.push(pageId);
+    const stream = page.join('\n');
+    pageObjects.push({
+      id: pageId,
+      body: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth.toFixed(2)} ${pageHeight.toFixed(2)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`,
+    });
+    pageObjects.push({
+      id: contentId,
+      body: `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    });
+  }
+
+  const objects = [
+    { id: 1, body: '<< /Type /Catalog /Pages 2 0 R >>' },
+    { id: 2, body: `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>` },
+    { id: 3, body: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>' },
+    { id: 4, body: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>' },
+    ...pageObjects,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = new Array(objects.length + 1).fill(0);
+  for (const obj of objects) {
+    offsets[obj.id] = pdf.length;
+    pdf += `${obj.id} 0 obj\n${obj.body}\nendobj\n`;
+  }
+  const xrefOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let id = 1; id <= objects.length; id += 1) {
+    pdf += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  const bytes = new Uint8Array(pdf.length);
+  for (let i = 0; i < pdf.length; i += 1) bytes[i] = pdf.charCodeAt(i) & 0xff;
+  return new Blob([bytes], { type: 'application/pdf' });
+}
+
+async function exportDocumentsPdf(options) {
+  const blob = buildDocumentsPdf(options);
+  const name = `arga-daftar-dokumen-${formatDateOnly(startOfToday())}.pdf`;
+  if (isAndroidApp() && window.ArGaAndroid && typeof window.ArGaAndroid.saveFile === 'function') {
+    const dataUrl = await blobToDataUrl(blob);
+    window.ArGaAndroid.saveFile(name, 'application/pdf', dataUrl.slice(dataUrl.indexOf(',') + 1));
+    settingsStatus.textContent = `PDF daftar dokumen disimpan ke folder Download: ${name}.`;
+    return;
+  }
+  const file = new File([blob], name, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.share) {
+    try {
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: 'Daftar Dokumen ArGa', files: [file] });
+        settingsStatus.textContent = 'PDF daftar dokumen dibagikan.';
+        return;
+      }
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  settingsStatus.textContent = `PDF daftar dokumen diunduh: ${name}.`;
+}
+
+if (pdfExportBtn && pdfDialog) {
+  pdfExportBtn.addEventListener('click', () => {
+    settingsError.hidden = true;
+    settingsStatus.textContent = '';
+    if (pdfError) {
+      pdfError.hidden = true;
+      pdfError.textContent = '';
+    }
+    if (pdfGroup) pdfGroup.value = 'member';
+    if (pdfExpiredOnly) pdfExpiredOnly.checked = false;
+    pdfDialog.showModal();
+  });
+}
+if (pdfClose) pdfClose.addEventListener('click', () => pdfDialog.close());
+if (pdfCancel) pdfCancel.addEventListener('click', () => pdfDialog.close());
+if (pdfForm) {
+  pdfForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (pdfError) {
+      pdfError.hidden = true;
+      pdfError.textContent = '';
+    }
+    const options = {
+      groupBy: pdfGroup && pdfGroup.value === 'category' ? 'category' : 'member',
+      expiredOnly: Boolean(pdfExpiredOnly && pdfExpiredOnly.checked),
+    };
+    pdfDialog.close();
+    try {
+      await exportDocumentsPdf(options);
+    } catch (error) {
+      settingsStatus.textContent = '';
+      settingsError.textContent = 'Gagal membuat PDF daftar dokumen. Coba lagi.';
+      settingsError.hidden = false;
+    }
+  });
+}
+
+for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog, viewDialog, driveCodeDialog, driveOnboardDialog, pdfDialog]) {
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
   });

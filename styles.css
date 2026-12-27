@@ -2611,6 +2611,12 @@ html[data-theme="dark"] .detail-preview {
   text-align: center;
 }
 
+/* Ekspor daftar PDF */
+
+.pdf-option {
+  margin-bottom: 16px;
+}
+
 /* Pindai dokumen */
 
 .scan-view {
