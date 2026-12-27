@@ -3341,6 +3341,7 @@ settingsBtn.addEventListener('click', () => {
   refreshThemeUi();
   applyRemindFormatUi();
   refreshDriveUi();
+  if (!isAndroidApp()) loadGisScript().catch(() => {});
   settingsDialog.showModal();
 });
 settingsClose.addEventListener('click', () => settingsDialog.close());
@@ -3959,6 +3960,7 @@ window.addEventListener('hashchange', renderRoute);
 applyTheme(loadTheme());
 refreshThemeUi();
 refreshDriveUi();
+if (!isAndroidApp()) loadGisScript().catch(() => {});
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refreshReminders();
