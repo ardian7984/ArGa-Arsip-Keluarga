@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'arga-shell-v21';
+const CACHE = 'arga-shell-v22';
 const REMINDER_CACHE = 'arga-reminders';
 const ASSETS = [
   './',
@@ -8,6 +8,8 @@ const ASSETS = [
   './styles.css',
   './app.js',
   './manifest.webmanifest',
+  './favicon.png',
+  './apple-touch-icon.png',
   './icons/icon.svg',
   './icons/icon-maskable.svg',
 ];

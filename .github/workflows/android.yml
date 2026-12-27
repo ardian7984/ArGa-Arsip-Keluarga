@@ -34,8 +34,16 @@ jobs:
       - name: Salin aset web ke APK
         run: |
           mkdir -p android/app/src/main/assets/www/icons
-          cp index.html app.js styles.css sw.js manifest.webmanifest android/app/src/main/assets/www/
+          cp index.html app.js styles.css sw.js manifest.webmanifest favicon.png apple-touch-icon.png android/app/src/main/assets/www/
           cp icons/icon.svg icons/icon-maskable.svg android/app/src/main/assets/www/icons/
+
+      - name: Siapkan ikon launcher resolusi tinggi
+        run: |
+          ART=android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_art.png
+          if command -v convert >/dev/null 2>&1; then
+            convert "$ART" -filter Lanczos -resize 512x512 -unsharp 0x0.75+0.6+0.008 "$ART"
+          fi
+          file "$ART" || true
 
       - name: Build APK debug
         working-directory: android
