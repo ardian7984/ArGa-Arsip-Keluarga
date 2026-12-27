@@ -3,10 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Masuk Google - ArGa</title>
+  <title>Hubungkan Google Drive - ArGa</title>
   <meta name="color-scheme" content="light">
   <style>
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body {
       margin: 0;
       min-height: 100vh;
@@ -20,47 +21,75 @@
     main {
       width: 100%;
       max-width: 360px;
-      padding: 28px 24px;
+      padding: 26px 22px 22px;
       text-align: center;
       border-radius: 24px;
       background: #e9eff9;
       box-shadow: 9px 9px 18px #c6d3e6, -9px -9px 18px #ffffff;
     }
+    .logo {
+      width: 64px;
+      height: 64px;
+      border-radius: 18px;
+      margin-bottom: 12px;
+      box-shadow: 4px 4px 10px #c2cfe3, -4px -4px 10px #ffffff;
+    }
     h1 { margin: 0 0 10px; font-size: 20px; }
-    p { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #5b6b88; }
-    a {
-      display: inline-block;
-      padding: 13px 20px;
+    p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.5; color: #5b6b88; }
+    .btn {
+      width: 100%;
+      display: block;
+      margin-top: 10px;
+      padding: 14px 18px;
+      border: 0;
       border-radius: 16px;
-      font-weight: 600;
+      font: inherit;
+      font-weight: 700;
       font-size: 14px;
-      color: #fff;
       text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-primary {
+      color: #fff;
       background: #2453a6;
       box-shadow: 5px 5px 10px #c2cfe3, -5px -5px 10px #ffffff;
+    }
+    .btn-primary:disabled { opacity: 0.6; cursor: default; }
+    .btn-ghost {
+      color: #2453a6;
+      background: #e9eff9;
+      box-shadow: inset 3px 3px 7px #c6d3e6, inset -3px -3px 7px #ffffff;
+    }
+    .hint {
+      margin: 14px 0 0;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #5b6b88;
     }
   </style>
 </head>
 <body>
   <main>
-    <h1>Masuk dengan Google</h1>
-    <p id="status">Menyiapkan halaman masuk...</p>
-    <a id="back" href="id.arga.arsipkeluarga://oauth">Kembali ke aplikasi ArGa</a>
+    <img class="logo" src="apple-touch-icon.png" alt="">
+    <h1>Hubungkan Google Drive</h1>
+    <p id="status">Tekan tombol di bawah, pilih akun Google Anda di HP ini, lalu izinkan ArGa menyimpan arsip ke folder ArGa - Arsip Keluarga di Drive Anda.</p>
+    <button id="signin" class="btn btn-primary" type="button">Masuk dengan Google</button>
+    <a id="open-app" class="btn btn-primary" href="id.arga.arsipkeluarga://oauth" hidden>Buka kembali ArGa</a>
+    <button id="copy-code" class="btn btn-ghost" type="button" hidden>Salin kode login</button>
+    <p class="hint" id="hint" hidden>Bila tombol &quot;Buka kembali ArGa&quot; tidak membuka aplikasi, tekan &quot;Salin kode login&quot;, lalu di ArGa buka Pengaturan &rarr; Google Drive &rarr; Tempel kode login.</p>
   </main>
   <script>
     (function () {
       var params = new URLSearchParams(location.search);
       var clientId = params.get('client_id') || '665128095484-ujo37kpnm97squ83vsg44070n67fl4tt.apps.googleusercontent.com';
       var scope = params.get('scope') || 'https://www.googleapis.com/auth/drive.file';
-      var statusEl = document.getElementById('status');
-      var backEl = document.getElementById('back');
       var appUrl = 'id.arga.arsipkeluarga://oauth';
-
-      function backToApp(payload) {
-        var url = appUrl + '?' + new URLSearchParams(payload).toString();
-        backEl.href = url;
-        window.location.href = url;
-      }
+      var statusEl = document.getElementById('status');
+      var signinBtn = document.getElementById('signin');
+      var openApp = document.getElementById('open-app');
+      var copyBtn = document.getElementById('copy-code');
+      var hint = document.getElementById('hint');
+      var currentToken = '';
 
       function loadGis() {
         return new Promise(function (resolve, reject) {
@@ -76,28 +105,78 @@
         });
       }
 
-      loadGis().then(function () {
-        var client = google.accounts.oauth2.initTokenClient({
-          client_id: clientId,
-          scope: scope,
-          callback: function (resp) {
-            if (!resp || resp.error || !resp.access_token) {
-              statusEl.textContent = 'Masuk dibatalkan atau gagal. Tutup halaman ini lalu coba lagi dari aplikasi ArGa.';
-              return;
+      function copyFallback(text) {
+        var area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (error) { ok = false; }
+        area.remove();
+        return ok;
+      }
+
+      signinBtn.addEventListener('click', function () {
+        signinBtn.disabled = true;
+        statusEl.textContent = 'Membuka pilihan akun Google...';
+        loadGis().then(function () {
+          var client = google.accounts.oauth2.initTokenClient({
+            client_id: clientId,
+            scope: scope,
+            callback: function (resp) {
+              if (!resp || resp.error || !resp.access_token) {
+                signinBtn.disabled = false;
+                statusEl.textContent = 'Masuk dibatalkan atau gagal. Tekan tombol di bawah untuk mencoba lagi.';
+                return;
+              }
+              currentToken = resp.access_token;
+              var expiresIn = String(resp.expires_in || 3600);
+              var deepLink = appUrl + '?' + new URLSearchParams({
+                access_token: currentToken,
+                expires_in: expiresIn
+              }).toString();
+              openApp.href = deepLink;
+              openApp.hidden = false;
+              copyBtn.hidden = false;
+              hint.hidden = false;
+              signinBtn.hidden = true;
+              statusEl.textContent = 'Login berhasil. Mengembalikan ke aplikasi ArGa...';
+              setTimeout(function () {
+                try { window.location.href = deepLink; } catch (error) {}
+              }, 150);
+              setTimeout(function () {
+                statusEl.textContent = 'Login berhasil. Tekan "Buka kembali ArGa" bila aplikasi belum terbuka.';
+              }, 1600);
+            },
+            error_callback: function () {
+              signinBtn.disabled = false;
+              statusEl.textContent = 'Masuk dibatalkan. Tekan tombol di bawah untuk mencoba lagi.';
             }
-            statusEl.textContent = 'Berhasil. Mengembalikan ke aplikasi ArGa...';
-            backToApp({ access_token: resp.access_token, expires_in: String(resp.expires_in || 3600) });
-            setTimeout(function () {
-              statusEl.textContent = 'Bila aplikasi tidak terbuka otomatis, tekan tombol di bawah.';
-            }, 1200);
-          },
-          error_callback: function () {
-            statusEl.textContent = 'Masuk dibatalkan. Tutup halaman ini lalu coba lagi dari aplikasi ArGa.';
-          }
+          });
+          client.requestAccessToken({ prompt: 'select_account' });
+        }).catch(function () {
+          signinBtn.disabled = false;
+          statusEl.textContent = 'Gagal memuat halaman Google. Periksa koneksi internet lalu coba lagi.';
         });
-        client.requestAccessToken({ prompt: '' });
-      }).catch(function () {
-        statusEl.textContent = 'Gagal memuat halaman Google. Periksa koneksi internet Anda.';
+      });
+
+      copyBtn.addEventListener('click', function () {
+        if (!currentToken) return;
+        var done = function (ok) {
+          statusEl.textContent = ok
+            ? 'Kode login disalin. Buka ArGa lalu Pengaturan → Google Drive → Tempel kode login.'
+            : 'Gagal menyalin otomatis. Tekan lama tombol untuk menyalin manual.';
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(currentToken).then(function () { done(true); }).catch(function () {
+            done(copyFallback(currentToken));
+          });
+        } else {
+          done(copyFallback(currentToken));
+        }
       });
     })();
   </script>

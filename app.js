@@ -14,6 +14,7 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const DRIVE_FOLDER_NAME = 'ArGa - Arsip Keluarga';
 const DRIVE_FILE_NAME = 'arga-arsip.json';
 const DRIVE_AUTH_PAGE = 'https://ardian7984.github.io/ArGa-Arsip-Keluarga/drive-auth.html';
+const DRIVE_ONBOARD_KEY = 'arga.drive.onboarded.v1';
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const SEARCH_FP_KEY = 'arga.search.v1.fp';
 const NAME_MIGRATION_KEY = 'arga.names.wijaya.v1';
@@ -3808,6 +3809,19 @@ const driveSignoutBtn = document.getElementById('drive-signout');
 const driveStatus = document.getElementById('drive-status');
 const driveError = document.getElementById('drive-error');
 const driveMessage = document.getElementById('drive-message');
+const driveCodeBtn = document.getElementById('drive-code-btn');
+const driveCodeDialog = document.getElementById('drive-code-dialog');
+const driveCodeForm = document.getElementById('drive-code-form');
+const driveCodeInput = document.getElementById('drive-code-input');
+const driveCodeError = document.getElementById('drive-code-error');
+const driveCodeClose = document.getElementById('drive-code-close');
+const driveCodeCancel = document.getElementById('drive-code-cancel');
+const driveOnboardDialog = document.getElementById('drive-onboard-dialog');
+const driveOnboardClose = document.getElementById('drive-onboard-close');
+const driveOnboardLater = document.getElementById('drive-onboard-later');
+const driveOnboardSignin = document.getElementById('drive-onboard-signin');
+
+if (driveCodeBtn) driveCodeBtn.hidden = !isAndroidApp();
 
 let gisScriptPromise = null;
 let driveSyncBusy = false;
@@ -3938,7 +3952,7 @@ function sanitizeSyncedDoc(doc) {
 function driveAuthErrorMessage(error) {
   const code = error && error.message ? String(error.message) : '';
   if (code === 'popup_closed' || code === 'popup_failed_to_open') return 'Jendela masuk Google ditutup sebelum selesai. Coba lagi.';
-  if (code === 'auth-timeout') return 'Waktu masuk Google habis. Coba lagi.';
+  if (code === 'auth-timeout') return 'Waktu masuk Google habis. Tekan Masuk dengan Google lagi dan selesaikan login di browser sampai muncul tombol "Buka kembali ArGa".';
   if (code === 'access_denied') return 'Izin Google Drive ditolak. Aplikasi memerlukan izin Drive untuk menyimpan arsip.';
   if (code === 'auth-expired') return 'Sesi Google sudah berakhir. Tekan Masuk dengan Google untuk menyambung ulang.';
   if (code === 'android-bridge') return 'Login Google tidak tersedia di aplikasi Android ini.';
@@ -4011,7 +4025,7 @@ function requestDriveTokenAndroid() {
         driveAuthReject = null;
         reject(new Error('auth-timeout'));
       }
-    }, 5 * 60 * 1000);
+    }, 150000);
   });
 }
 
@@ -4028,6 +4042,7 @@ window.__argaReceiveDriveToken = (payload) => {
   const seconds = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600;
   const session = { accessToken: token, expiresAt: Date.now() + seconds * 1000 };
   saveDriveToken(session);
+  markDriveOnboarded();
   const resolve = driveAuthResolve;
   driveAuthResolve = null;
   driveAuthReject = null;
@@ -4036,7 +4051,8 @@ window.__argaReceiveDriveToken = (payload) => {
     return;
   }
   refreshDriveUi();
-  if (driveMessage) driveMessage.textContent = 'Masuk dengan Google berhasil. Tekan Sinkronkan sekarang.';
+  if (driveMessage) driveMessage.textContent = 'Masuk dengan Google berhasil. Menyinkronkan...';
+  runDriveSync();
 };
 
 async function driveRequest(url, options = {}) {
@@ -4239,12 +4255,17 @@ async function runDriveSync() {
 async function signInWithDrive() {
   if (driveSyncBusy) return;
   setDriveError('');
-  if (driveMessage) driveMessage.textContent = 'Membuka halaman masuk Google...';
+  if (driveMessage) {
+    driveMessage.textContent = isAndroidApp()
+      ? 'Di browser yang terbuka, tekan "Masuk dengan Google", pilih akun, lalu tekan "Buka kembali ArGa".'
+      : 'Membuka halaman masuk Google...';
+  }
   driveSyncBusy = true;
   refreshDriveUi();
   try {
     const session = isAndroidApp() ? await requestDriveTokenAndroid() : await requestDriveTokenWeb();
     if (!session) throw new Error('auth-gagal');
+    markDriveOnboarded();
     driveSyncBusy = false;
     refreshDriveUi();
     await runDriveSync();
@@ -4254,6 +4275,88 @@ async function signInWithDrive() {
     if (driveMessage) driveMessage.textContent = '';
     setDriveError(driveAuthErrorMessage(error));
   }
+}
+
+function driveOnboarded() {
+  try {
+    return localStorage.getItem(DRIVE_ONBOARD_KEY) === '1';
+  } catch (error) {
+    return true;
+  }
+}
+
+function markDriveOnboarded() {
+  try {
+    localStorage.setItem(DRIVE_ONBOARD_KEY, '1');
+  } catch (error) {
+    // abaikan bila penyimpanan tidak tersedia
+  }
+}
+
+function maybeShowDriveOnboarding() {
+  if (!driveOnboardDialog || driveOnboardDialog.open) return;
+  if (driveOnboarded()) return;
+  if (loadDriveToken() || loadDriveSyncInfo()) {
+    markDriveOnboarded();
+    return;
+  }
+  if (lockActive()) return;
+  if (lockScreen && lockScreen.open) return;
+  driveOnboardDialog.showModal();
+}
+
+if (driveOnboardDialog) {
+  driveOnboardDialog.addEventListener('close', markDriveOnboarded);
+  if (driveOnboardClose) driveOnboardClose.addEventListener('click', () => driveOnboardDialog.close());
+  if (driveOnboardLater) driveOnboardLater.addEventListener('click', () => driveOnboardDialog.close());
+  if (driveOnboardSignin) {
+    driveOnboardSignin.addEventListener('click', () => {
+      markDriveOnboarded();
+      driveOnboardDialog.close();
+      if (settingsBtn) settingsBtn.click();
+      signInWithDrive();
+    });
+  }
+}
+
+if (driveCodeBtn && driveCodeDialog) {
+  driveCodeBtn.addEventListener('click', () => {
+    if (driveCodeError) {
+      driveCodeError.hidden = true;
+      driveCodeError.textContent = '';
+    }
+    if (driveCodeInput) driveCodeInput.value = '';
+    driveCodeDialog.showModal();
+    setTimeout(() => {
+      if (driveCodeInput) driveCodeInput.focus();
+    }, 40);
+  });
+}
+
+if (driveCodeClose) driveCodeClose.addEventListener('click', () => driveCodeDialog.close());
+if (driveCodeCancel) driveCodeCancel.addEventListener('click', () => driveCodeDialog.close());
+
+if (driveCodeForm) {
+  driveCodeForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (driveCodeError) {
+      driveCodeError.hidden = true;
+      driveCodeError.textContent = '';
+    }
+    const code = driveCodeInput ? driveCodeInput.value.trim() : '';
+    if (code.length < 40 || /\s/.test(code)) {
+      if (driveCodeError) {
+        driveCodeError.textContent = 'Kode login tidak valid. Salin ulang kode dari halaman browser.';
+        driveCodeError.hidden = false;
+      }
+      return;
+    }
+    saveDriveToken({ accessToken: code, expiresAt: Date.now() + 55 * 60 * 1000 });
+    markDriveOnboarded();
+    driveCodeDialog.close();
+    refreshDriveUi();
+    await runDriveSync();
+  });
 }
 
 if (driveSigninBtn) driveSigninBtn.addEventListener('click', signInWithDrive);
@@ -4746,7 +4849,7 @@ document.addEventListener('visibilitychange', () => {
 refreshLockUi();
 if (lockActive()) showLockScreen();
 
-for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog, viewDialog]) {
+for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog, viewDialog, driveCodeDialog, driveOnboardDialog]) {
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
   });
@@ -4758,6 +4861,7 @@ applyTheme(loadTheme());
 refreshThemeUi();
 refreshDriveUi();
 if (!isAndroidApp()) loadGisScript().catch(() => {});
+setTimeout(() => { maybeShowDriveOnboarding(); }, 800);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refreshReminders();

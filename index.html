@@ -413,6 +413,7 @@
         <button class="btn btn-ghost" type="button" id="drive-sync" hidden>Sinkronkan sekarang</button>
         <button class="btn btn-ghost" type="button" id="drive-signout" hidden>Keluar</button>
       </div>
+      <button class="drive-manual-link" type="button" id="drive-code-btn" hidden>Tempel kode login Google</button>
       <p class="form-error" id="drive-error" role="alert" hidden></p>
       <p class="settings-status" id="drive-message" role="status" aria-live="polite"></p>
     </div>
@@ -548,6 +549,41 @@
       <button class="btn btn-ghost" type="button" id="confirm-replace-cancel">Batal</button>
       <button class="btn btn-danger" type="button" id="confirm-replace-yes">Timpa Berkas</button>
     </div>
+  </dialog>
+
+  <dialog class="sheet" id="drive-onboard-dialog" aria-labelledby="drive-onboard-title">
+    <div class="sheet-head">
+      <h2 id="drive-onboard-title">Hubungkan Google Drive</h2>
+      <button class="sheet-close" type="button" id="drive-onboard-close" aria-label="Tutup hubungkan Google Drive">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 6.5 11 11"/><path d="m17.5 6.5-11 11"/></svg>
+      </button>
+    </div>
+    <p class="sheet-sub">Agar arsip keluarga bisa dipulihkan dan dipakai bersama di HP ini, masuk dengan akun Google yang sama seperti di perangkat lain. ArGa akan memakai folder ArGa - Arsip Keluarga di Drive Anda.</p>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost" type="button" id="drive-onboard-later">Nanti saja</button>
+      <button class="btn btn-primary" type="button" id="drive-onboard-signin">Masuk dengan Google</button>
+    </div>
+  </dialog>
+
+  <dialog class="sheet" id="drive-code-dialog" aria-labelledby="drive-code-title">
+    <div class="sheet-head">
+      <h2 id="drive-code-title">Tempel Kode Login Google</h2>
+      <button class="sheet-close" type="button" id="drive-code-close" aria-label="Tutup tempel kode login">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 6.5 11 11"/><path d="m17.5 6.5-11 11"/></svg>
+      </button>
+    </div>
+    <p class="sheet-sub">Bila tombol "Buka kembali ArGa" di browser tidak membuka aplikasi, salin kode login dari halaman browser lalu tempel di sini.</p>
+    <form id="drive-code-form" class="sheet-form" novalidate>
+      <div class="field">
+        <label for="drive-code-input">Kode login</label>
+        <input id="drive-code-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Tempel kode login di sini">
+      </div>
+      <p class="form-error" id="drive-code-error" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button class="btn btn-ghost" type="button" id="drive-code-cancel">Batal</button>
+        <button class="btn btn-primary" type="submit">Simpan &amp; Sinkronkan</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog class="sheet" id="view-dialog" aria-labelledby="view-dialog-title">
