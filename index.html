@@ -74,6 +74,19 @@
             </div>
           </div>
 
+          <button class="family-link" id="open-family" type="button">
+            <span class="family-link-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-2.7 2.8-4.2 5.5-4.2s4.9 1.5 5.5 4.2"/><path d="M16 5.5a3 3 0 0 1 0 5.6"/><path d="M17.8 14.6c1.6.6 2.7 2 3 4.4"/></svg>
+            </span>
+            <span class="family-link-text">
+              <strong>Ringkasan Keluarga</strong>
+              <span>Status dokumen semua anggota dalam satu layar</span>
+            </span>
+            <span class="family-link-go" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+            </span>
+          </button>
+
           <div class="section-head">
             <h2>Kategori</h2>
             <span id="total-count">0 dokumen</span>
@@ -135,6 +148,17 @@
           </button>
         </div>
         <div class="member-list" id="member-list"></div>
+      </section>
+
+      <section id="view-family" class="view" aria-label="Ringkasan Keluarga" hidden>
+        <div class="detail-top family-top">
+          <button class="back-btn" id="family-back" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></svg>
+            <span>Kembali</span>
+          </button>
+          <h1 class="detail-title">Ringkasan Keluarga</h1>
+        </div>
+        <div class="family-body" id="family-body"></div>
       </section>
 
       <section id="view-detail" class="view detail-view" aria-label="Detail Dokumen" hidden>

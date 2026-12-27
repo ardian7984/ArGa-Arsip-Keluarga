@@ -690,6 +690,10 @@ const memberCancel = document.getElementById('member-cancel');
 const memberName = document.getElementById('member-name');
 const memberRole = document.getElementById('member-role');
 const memberError = document.getElementById('member-error');
+const familyView = document.getElementById('view-family');
+const familyBack = document.getElementById('family-back');
+const familyBody = document.getElementById('family-body');
+const openFamilyBtn = document.getElementById('open-family');
 const allSortSelect = document.getElementById('all-sort');
 const allDocs = document.getElementById('all-docs');
 const statsCard = document.getElementById('stats-card');
@@ -1687,6 +1691,130 @@ function renderMembers() {
   }).join('');
 }
 
+function memberFamilySummary(member) {
+  const list = docsForMember(member);
+  let safe = 0;
+  let soon = 0;
+  let expired = 0;
+  for (const doc of list) {
+    const info = expiryInfo(doc);
+    if (info && info.expired) expired += 1;
+    else if (info && info.days <= reminder.warnDays) soon += 1;
+    else safe += 1;
+  }
+  return { member, list, total: list.length, safe, soon, expired, attention: soon + expired };
+}
+
+function renderFamily() {
+  if (!familyBody) return;
+
+  const summaries = members.map(memberFamilySummary);
+  const totals = summaries.reduce((acc, item) => ({
+    total: acc.total + item.total,
+    safe: acc.safe + item.safe,
+    soon: acc.soon + item.soon,
+    expired: acc.expired + item.expired,
+  }), { total: 0, safe: 0, soon: 0, expired: 0 });
+  const attention = totals.soon + totals.expired;
+
+  const tiles = `
+    <div class="stats-tiles family-tiles">
+      <div class="stat-tile">
+        <strong>${totals.total}</strong>
+        <span>Total dokumen</span>
+      </div>
+      <div class="stat-tile stat-tile--safe">
+        <strong>${totals.safe}</strong>
+        <span>Aman</span>
+      </div>
+      <div class="stat-tile stat-tile--attention">
+        <strong>${attention}</strong>
+        <span>Perlu perhatian</span>
+      </div>
+    </div>`;
+
+  let membersHtml;
+  if (!summaries.length) {
+    membersHtml = `
+      <p class="family-empty">Belum ada anggota keluarga. Tambahkan anggota di layar Anggota Keluarga agar status dokumen tiap anggota tampil di sini.</p>
+      <button class="btn btn-primary family-empty-btn" type="button" data-family-go-members>Tambah Anggota</button>`;
+  } else {
+    membersHtml = `<div class="family-members">${summaries.map((item) => {
+      const total = Math.max(1, item.total);
+      const seg = (cls, count) => (
+        count ? `<span class="family-seg family-seg--${cls}" style="width: ${(count / total) * 100}%"></span>` : ''
+      );
+      return `
+        <button class="family-member" type="button" data-family-member="${escapeHtml(item.member.id)}">
+          <span class="member-avatar family-avatar" aria-hidden="true">${escapeHtml(memberInitials(item.member.name))}</span>
+          <span class="family-member-main">
+            <span class="family-member-top">
+              <span class="family-member-name">${escapeHtml(item.member.name)}</span>
+              <span class="family-member-count">${item.total} dokumen</span>
+            </span>
+            <span class="family-bar" role="presentation">${seg('safe', item.safe)}${seg('soon', item.soon)}${seg('expired', item.expired)}</span>
+            <span class="family-member-status">${item.safe} aman · ${item.soon} hampir habis · ${item.expired} kadaluarsa</span>
+          </span>
+        </button>`;
+    }).join('')}</div>`;
+  }
+
+  const urgent = [];
+  for (const item of summaries) {
+    for (const doc of item.list) {
+      const info = expiryInfo(doc);
+      if (info && (info.expired || info.days <= reminder.warnDays)) urgent.push({ doc, info });
+    }
+  }
+  urgent.sort((a, b) => {
+    if (a.info.expired !== b.info.expired) return a.info.expired ? -1 : 1;
+    if (a.info.expired) return b.info.days - a.info.days;
+    return a.info.days - b.info.days;
+  });
+
+  const urgentHtml = urgent.length
+    ? `<div class="family-urgent">${urgent.map(({ doc, info }) => {
+      const category = CATEGORY_MAP[doc.category];
+      const status = info.expired ? 'Kadaluarsa' : info.days === 0 ? 'Hari ini' : `${info.days} hari`;
+      const when = info.expired ? `Kadaluarsa ${formatDateText(info.date)}` : `Habis ${formatDateText(info.date)}`;
+      return `
+        <button class="family-doc family-doc--${info.expired ? 'expired' : 'soon'}" type="button" data-family-doc="${escapeHtml(doc.id)}">
+          <span class="family-doc-dot" aria-hidden="true"></span>
+          <span class="family-doc-text">
+            <span class="family-doc-name">${escapeHtml(doc.name || 'Tanpa nama')}</span>
+            <span class="family-doc-meta">${escapeHtml(doc.owner || '-')} · ${escapeHtml(category ? category.name : 'Lainnya')} · ${escapeHtml(when)}</span>
+          </span>
+          <span class="family-doc-status">${escapeHtml(status)}</span>
+        </button>`;
+    }).join('')}</div>`
+    : `<p class="family-empty">${members.length
+      ? 'Tidak ada dokumen anggota yang mendesak saat ini. Semua aman.'
+      : 'Dokumen anggota yang mendesak akan muncul di sini.'}</p>`;
+
+  familyBody.innerHTML = `
+    <div class="family-card">
+      <div class="family-card-head">
+        <h2>Status Dokumen</h2>
+        <span>${totals.total} dokumen anggota</span>
+      </div>
+      ${tiles}
+    </div>
+    <div class="family-card">
+      <div class="family-card-head">
+        <h2>Status per anggota</h2>
+        <span>${members.length} anggota</span>
+      </div>
+      ${membersHtml}
+    </div>
+    <div class="family-card">
+      <div class="family-card-head">
+        <h2>Dokumen paling mendesak</h2>
+        <span>${urgent.length} dokumen</span>
+      </div>
+      ${urgentHtml}
+    </div>`;
+}
+
 function openMemberDialog() {
   memberName.value = '';
   memberRole.value = '';
@@ -1748,6 +1876,32 @@ if (membersBack) {
   membersBack.addEventListener('click', () => {
     if (history.length > 1) history.back();
     else location.hash = '#/semua';
+  });
+}
+
+if (openFamilyBtn) {
+  openFamilyBtn.addEventListener('click', () => {
+    location.hash = '#/keluarga';
+  });
+}
+
+if (familyBack) {
+  familyBack.addEventListener('click', () => {
+    if (history.length > 1) history.back();
+    else location.hash = '#/beranda';
+  });
+}
+
+if (familyBody) {
+  familyBody.addEventListener('click', (event) => {
+    if (event.target.closest('[data-family-go-members]') || event.target.closest('[data-family-member]')) {
+      location.hash = '#/anggota';
+      return;
+    }
+    const docBtn = event.target.closest('[data-family-doc]');
+    if (docBtn) {
+      location.hash = `#/dokumen/${encodeURIComponent(docBtn.dataset.familyDoc)}`;
+    }
   });
 }
 
@@ -1824,6 +1978,7 @@ function parseRoute() {
   const hash = location.hash.replace(/^#/, '');
   if (hash === '/semua' || hash === '/all') return { name: 'all' };
   if (hash === '/anggota') return { name: 'members' };
+  if (hash === '/keluarga') return { name: 'family' };
   const docMatch = hash.match(/^\/dokumen\/([A-Za-z0-9_-]+)$/);
   if (docMatch) return { name: 'detail', id: docMatch[1] };
   const match = hash.match(/^\/kategori\/([a-z]+)$/);
@@ -1843,6 +1998,7 @@ function refreshCurrentView() {
   else if (route.name === 'category') renderCategory(route.id);
   else if (route.name === 'detail') renderDetail(route.id);
   else if (route.name === 'members') renderMembers();
+  else if (route.name === 'family') renderFamily();
   else renderAllView();
 }
 
@@ -1854,6 +2010,7 @@ function renderRoute() {
   allView.hidden = route.name !== 'all';
   detailView.hidden = route.name !== 'detail';
   if (membersView) membersView.hidden = route.name !== 'members';
+  if (familyView) familyView.hidden = route.name !== 'family';
 
   const onHome = route.name === 'home' || route.name === 'category';
   setActiveNav(navHome, onHome);

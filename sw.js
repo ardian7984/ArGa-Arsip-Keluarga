@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'arga-shell-v22';
+const CACHE = 'arga-shell-v23';
 const REMINDER_CACHE = 'arga-reminders';
 const ASSETS = [
   './',
