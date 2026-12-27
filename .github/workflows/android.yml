@@ -56,21 +56,21 @@ jobs:
           VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
           echo "ARGA_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "ARGA_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          BUILD_KIND=debug
           if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/android/app/arga-release.jks"
             echo "ARGA_KEYSTORE_PATH=$GITHUB_WORKSPACE/android/app/arga-release.jks" >> "$GITHUB_ENV"
             echo "ARGA_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
             echo "ARGA_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "ARGA_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
-            echo "ARGA_BUILD_KIND=release" >> "$GITHUB_ENV"
-          else
-            echo "ARGA_BUILD_KIND=debug" >> "$GITHUB_ENV"
+            BUILD_KIND=release
           fi
+          echo "ARGA_BUILD_KIND=${BUILD_KIND}" >> "$GITHUB_ENV"
           {
             echo "APK ArGa - Arsip Keluarga, dibangun otomatis dari commit terbaru."
             echo ""
             echo "Versi: ${VERSION_NAME} (kode ${VERSION_CODE})"
-            echo "Jenis build: ${ARGA_BUILD_KIND:-debug}"
+            echo "Jenis build: ${BUILD_KIND}"
             echo "Commit: ${GITHUB_SHA}"
             echo ""
             echo "Unduh arga.apk lalu pasang di HP Android. Pembaruan berikutnya cukup dipasang di atas versi lama tanpa uninstall."
