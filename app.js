@@ -822,6 +822,25 @@ const familyView = document.getElementById('view-family');
 const familyBack = document.getElementById('family-back');
 const familyBody = document.getElementById('family-body');
 const openFamilyBtn = document.getElementById('open-family');
+const scanView = document.getElementById('view-scan');
+const scanBack = document.getElementById('scan-back');
+const scanCapture = document.getElementById('scan-capture');
+const scanStage = document.getElementById('scan-stage');
+const scanVideo = document.getElementById('scan-video');
+const scanHint = document.getElementById('scan-hint');
+const scanEditHint = document.getElementById('scan-edit-hint');
+const scanEdit = document.getElementById('scan-edit');
+const scanEditStage = document.getElementById('scan-edit-stage');
+const scanBaseCanvas = document.getElementById('scan-base-canvas');
+const scanOverlayCanvas = document.getElementById('scan-overlay-canvas');
+const scanGalleryInput = document.getElementById('scan-gallery-input');
+const scanGalleryBtn = document.getElementById('scan-gallery');
+const scanShutterBtn = document.getElementById('scan-shutter');
+const scanRotateBtn = document.getElementById('scan-rotate');
+const scanEditActions = document.getElementById('scan-edit-actions');
+const scanRetakeBtn = document.getElementById('scan-retake');
+const scanUseBtn = document.getElementById('scan-use');
+const openScanBtn = document.getElementById('open-scan');
 const allSortSelect = document.getElementById('all-sort');
 const allDocs = document.getElementById('all-docs');
 const viewSettingsBtn = document.getElementById('view-settings-btn');
@@ -2293,6 +2312,7 @@ function parseRoute() {
   if (hash === '/semua' || hash === '/all') return { name: 'all' };
   if (hash === '/anggota') return { name: 'members' };
   if (hash === '/keluarga') return { name: 'family' };
+  if (hash === '/pindai') return { name: 'scan' };
   const docMatch = hash.match(/^\/dokumen\/([A-Za-z0-9_-]+)$/);
   if (docMatch) return { name: 'detail', id: docMatch[1] };
   const match = hash.match(/^\/kategori\/([a-z]+)$/);
@@ -2313,6 +2333,7 @@ function refreshCurrentView() {
   else if (route.name === 'detail') renderDetail(route.id);
   else if (route.name === 'members') renderMembers();
   else if (route.name === 'family') renderFamily();
+  else if (route.name === 'scan') startScanScreen();
   else renderAllView();
 }
 
@@ -2325,6 +2346,8 @@ function renderRoute() {
   detailView.hidden = route.name !== 'detail';
   if (membersView) membersView.hidden = route.name !== 'members';
   if (familyView) familyView.hidden = route.name !== 'family';
+  if (scanView) scanView.hidden = route.name !== 'scan';
+  if (route.name !== 'scan') stopScanCamera();
 
   const onHome = route.name === 'home' || route.name === 'category';
   setActiveNav(navHome, onHome);
@@ -3183,6 +3206,7 @@ function openAddDialog() {
   addDialogTitle.textContent = 'Tambah Dokumen';
   addSub.textContent = 'Unggah berkas PDF atau foto. Untuk foto, teks dibaca otomatis di perangkat untuk mengisi nama dan catatan.';
   addFileField.hidden = false;
+  if (openScanBtn) openScanBtn.hidden = false;
   if (uploadBtnLabel) uploadBtnLabel.textContent = 'Pilih Berkas';
   if (attachField) attachField.hidden = true;
   if (attachList) attachList.innerHTML = '';
@@ -3299,6 +3323,7 @@ async function openEditDialog(docId) {
   addDialogTitle.textContent = 'Ubah Dokumen';
   addSub.textContent = 'Ubah data dokumen atau ganti berkasnya. Tekan Ganti Berkas untuk memilih berkas baru.';
   addFileField.hidden = false;
+  if (openScanBtn) openScanBtn.hidden = true;
   if (uploadBtnLabel) uploadBtnLabel.textContent = 'Ganti Berkas';
   replaceMode = false;
   pendingReplaceFile = null;
@@ -3436,10 +3461,7 @@ async function runOcr(file, token) {
   }
 }
 
-addFile.addEventListener('change', () => {
-  const file = addFile.files && addFile.files[0];
-  if (!file) return;
-
+function processSelectedAddFile(file) {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   const isImage = file.type.startsWith('image/');
   if (!isPdf && !isImage) {
@@ -3492,6 +3514,12 @@ addFile.addEventListener('change', () => {
     ocrStatus.className = 'ocr-status is-warn';
     ocrStatus.textContent = 'PDF siap disimpan. OCR otomatis hanya tersedia untuk foto.';
   }
+}
+
+addFile.addEventListener('change', () => {
+  const file = addFile.files && addFile.files[0];
+  if (!file) return;
+  processSelectedAddFile(file);
 });
 
 addForm.addEventListener('submit', async (event) => {
@@ -5242,6 +5270,553 @@ async function checkAppUpdate() {
 }
 
 if (updateCheckBtn) updateCheckBtn.addEventListener('click', checkAppUpdate);
+
+/* Pindai dokumen langsung dari kamera */
+
+let scanStream = null;
+let scanCaptureRotation = 0;
+let scanMode = 'capture';
+let scanSourceCanvas = null;
+let scanPoints = [];
+let scanDragIndex = -1;
+let scanEditLayout = { width: 1, height: 1, dpr: 1 };
+
+function stopScanCamera() {
+  if (scanStream) {
+    for (const track of scanStream.getTracks()) {
+      try {
+        track.stop();
+      } catch (error) {
+        // abaikan
+      }
+    }
+  }
+  scanStream = null;
+  if (scanVideo) {
+    try {
+      scanVideo.pause();
+    } catch (error) {
+      // abaikan
+    }
+    scanVideo.srcObject = null;
+  }
+}
+
+function setScanHint(message) {
+  if (!scanHint) return;
+  scanHint.textContent = message;
+  scanHint.hidden = !message;
+}
+
+function applyScanVideoRotation() {
+  if (!scanVideo || !scanStage) return;
+  const w = scanStage.clientWidth || 1;
+  const h = scanStage.clientHeight || 1;
+  const scale = scanCaptureRotation % 180 === 90 ? Math.max(w, h) / Math.min(w, h) : 1;
+  scanVideo.style.transform = `rotate(${scanCaptureRotation}deg) scale(${scale})`;
+}
+
+async function startScanCamera() {
+  stopScanCamera();
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    setScanHint('Kamera tidak tersedia di perangkat ini. Gunakan tombol Galeri untuk memilih foto.');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+    });
+    if (parseRoute().name !== 'scan' || scanMode !== 'capture') {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    scanStream = stream;
+    scanVideo.srcObject = stream;
+    scanVideo.play().catch(() => {});
+    scanHint.hidden = true;
+    if (scanShutterBtn) scanShutterBtn.disabled = false;
+  } catch (error) {
+    scanStream = null;
+    if (scanShutterBtn) scanShutterBtn.disabled = true;
+    setScanHint('Tidak bisa membuka kamera (izin ditolak atau kamera tidak tersedia). Gunakan tombol Galeri untuk memilih foto.');
+  }
+  applyScanVideoRotation();
+}
+
+function setScanCaptureUi() {
+  scanMode = 'capture';
+  if (scanCapture) scanCapture.hidden = false;
+  if (scanEdit) scanEdit.hidden = true;
+  if (scanShutterBtn) scanShutterBtn.hidden = false;
+  if (scanEditActions) scanEditActions.hidden = true;
+  if (scanEditHint) scanEditHint.hidden = true;
+  if (scanHint) scanHint.hidden = false;
+  if (scanRotateBtn) scanRotateBtn.disabled = false;
+}
+
+function startScanScreen() {
+  scanCaptureRotation = 0;
+  scanSourceCanvas = null;
+  scanPoints = [];
+  scanDragIndex = -1;
+  if (scanVideo) scanVideo.style.transform = '';
+  setScanHint('Arahkan kamera ke dokumen, lalu tekan tombol rana.');
+  setScanCaptureUi();
+  if (scanShutterBtn) scanShutterBtn.disabled = true;
+  startScanCamera();
+}
+
+function rotateCanvas(source, rotation) {
+  const rot = ((rotation % 360) + 360) % 360;
+  if (!rot) return source;
+  const srcW = source.width;
+  const srcH = source.height;
+  const out = document.createElement('canvas');
+  const ctx = out.getContext('2d');
+  if (rot === 90) {
+    out.width = srcH;
+    out.height = srcW;
+    ctx.translate(out.width, 0);
+    ctx.rotate(Math.PI / 2);
+  } else if (rot === 180) {
+    out.width = srcW;
+    out.height = srcH;
+    ctx.translate(out.width, out.height);
+    ctx.rotate(Math.PI);
+  } else {
+    out.width = srcH;
+    out.height = srcW;
+    ctx.translate(0, out.height);
+    ctx.rotate(-Math.PI / 2);
+  }
+  ctx.drawImage(source, 0, 0);
+  return out;
+}
+
+function captureScanFrame() {
+  if (!scanVideo || !scanVideo.videoWidth || !scanVideo.videoHeight) return null;
+  const vw = scanVideo.videoWidth;
+  const vh = scanVideo.videoHeight;
+  const maxDim = 2200;
+  const scale = Math.min(1, maxDim / Math.max(vw, vh));
+  const rawW = Math.max(1, Math.round(vw * scale));
+  const rawH = Math.max(1, Math.round(vh * scale));
+  const raw = document.createElement('canvas');
+  raw.width = rawW;
+  raw.height = rawH;
+  raw.getContext('2d').drawImage(scanVideo, 0, 0, rawW, rawH);
+  return rotateCanvas(raw, scanCaptureRotation);
+}
+
+async function loadImageIntoScan(file) {
+  try {
+    let source = null;
+    if (typeof createImageBitmap === 'function') {
+      try {
+        source = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      } catch (error) {
+        try {
+          source = await createImageBitmap(file);
+        } catch (fallbackError) {
+          source = null;
+        }
+      }
+    }
+    if (!source) {
+      source = await new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          resolve(img);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error('image-load'));
+        };
+        img.src = url;
+      });
+    }
+    const maxDim = 2200;
+    const w = source.width || source.naturalWidth;
+    const h = source.height || source.naturalHeight;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    if (source && typeof source.close === 'function') source.close();
+    return canvas;
+  } catch (error) {
+    return null;
+  }
+}
+
+function drawScanOverlay() {
+  if (!scanOverlayCanvas) return;
+  const ctx = scanOverlayCanvas.getContext('2d');
+  const { width, height, dpr } = scanEditLayout;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  if (!scanPoints.length) return;
+  const pts = scanPoints.map((p) => ({ x: p.x * width, y: p.y * height }));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, width, height);
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(10, 20, 40, 0.5)';
+  ctx.fill('evenodd');
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  ctx.clip();
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i <= 2; i += 1) {
+    const x = minX + ((maxX - minX) * i) / 3;
+    const y = minY + ((maxY - minY) * i) / 3;
+    ctx.beginPath();
+    ctx.moveTo(x, minY);
+    ctx.lineTo(x, maxY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(minX, y);
+    ctx.lineTo(maxX, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  ctx.stroke();
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#2453a6';
+    ctx.stroke();
+  }
+}
+
+function layoutScanEditCanvases() {
+  if (!scanSourceCanvas || !scanEditStage) return;
+  const parentWidth = scanEditStage.parentElement && scanEditStage.parentElement.clientWidth
+    ? scanEditStage.parentElement.clientWidth
+    : 320;
+  const maxW = Math.max(180, parentWidth);
+  const maxH = Math.min(Math.max(220, window.innerHeight * 0.5), 520);
+  const imgW = scanSourceCanvas.width;
+  const imgH = scanSourceCanvas.height;
+  const scale = Math.min(maxW / imgW, maxH / imgH);
+  const dispW = Math.max(1, Math.round(imgW * scale));
+  const dispH = Math.max(1, Math.round(imgH * scale));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  scanEditStage.style.width = `${dispW}px`;
+  scanEditStage.style.height = `${dispH}px`;
+  for (const canvas of [scanBaseCanvas, scanOverlayCanvas]) {
+    if (!canvas) continue;
+    canvas.width = Math.round(dispW * dpr);
+    canvas.height = Math.round(dispH * dpr);
+    canvas.style.width = `${dispW}px`;
+    canvas.style.height = `${dispH}px`;
+  }
+  scanEditLayout = { width: dispW, height: dispH, dpr };
+  const baseCtx = scanBaseCanvas.getContext('2d');
+  baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  baseCtx.clearRect(0, 0, dispW, dispH);
+  baseCtx.drawImage(scanSourceCanvas, 0, 0, dispW, dispH);
+  drawScanOverlay();
+}
+
+function enterScanEditMode() {
+  if (!scanSourceCanvas) return;
+  stopScanCamera();
+  scanMode = 'edit';
+  if (scanCapture) scanCapture.hidden = true;
+  if (scanEdit) scanEdit.hidden = false;
+  if (scanShutterBtn) scanShutterBtn.hidden = true;
+  if (scanEditActions) scanEditActions.hidden = false;
+  if (scanHint) scanHint.hidden = true;
+  if (scanEditHint) scanEditHint.hidden = false;
+  scanPoints = [
+    { x: 0.06, y: 0.06 },
+    { x: 0.94, y: 0.06 },
+    { x: 0.94, y: 0.94 },
+    { x: 0.06, y: 0.94 },
+  ];
+  scanDragIndex = -1;
+  layoutScanEditCanvases();
+}
+
+function scanPointerPos(event) {
+  const rect = scanOverlayCanvas.getBoundingClientRect();
+  const px = event.clientX - rect.left;
+  const py = event.clientY - rect.top;
+  return {
+    px,
+    py,
+    rect,
+    x: Math.min(1, Math.max(0, px / Math.max(1, rect.width))),
+    y: Math.min(1, Math.max(0, py / Math.max(1, rect.height))),
+  };
+}
+
+function warpScanToCanvas() {
+  const srcW = scanSourceCanvas.width;
+  const srcH = scanSourceCanvas.height;
+  const corners = scanPoints.map((p) => ({ x: p.x * srcW, y: p.y * srcH }));
+  const [tl, tr, br, bl] = corners;
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  let outW = Math.max(1, Math.round((dist(tl, tr) + dist(bl, br)) / 2));
+  let outH = Math.max(1, Math.round((dist(tl, bl) + dist(tr, br)) / 2));
+  const maxDim = 2000;
+  const scale = Math.min(1, maxDim / Math.max(outW, outH));
+  outW = Math.max(1, Math.round(outW * scale));
+  outH = Math.max(1, Math.round(outH * scale));
+  const out = document.createElement('canvas');
+  out.width = outW;
+  out.height = outH;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
+  const grid = 10;
+  const bilinear = (u, v) => ({
+    x: (1 - u) * (1 - v) * tl.x + u * (1 - v) * tr.x + u * v * br.x + (1 - u) * v * bl.x,
+    y: (1 - u) * (1 - v) * tl.y + u * (1 - v) * tr.y + u * v * br.y + (1 - u) * v * bl.y,
+  });
+  const expanded = (p, cx, cy) => ({ x: cx + (p.x - cx) * 1.004, y: cy + (p.y - cy) * 1.004 });
+  const drawTri = (s0, s1, s2, d0, d1, d2) => {
+    const denom = (s1.x - s0.x) * (s2.y - s0.y) - (s2.x - s0.x) * (s1.y - s0.y);
+    if (Math.abs(denom) < 1e-6) return;
+    const a = ((d1.x - d0.x) * (s2.y - s0.y) - (d2.x - d0.x) * (s1.y - s0.y)) / denom;
+    const b = ((d1.y - d0.y) * (s2.y - s0.y) - (d2.y - d0.y) * (s1.y - s0.y)) / denom;
+    const c = ((d2.x - d0.x) * (s1.x - s0.x) - (d1.x - d0.x) * (s2.x - s0.x)) / denom;
+    const e = ((d2.y - d0.y) * (s1.x - s0.x) - (d1.y - d0.y) * (s2.x - s0.x)) / denom;
+    const f = d0.x - a * s0.x - c * s0.y;
+    const g = d0.y - b * s0.x - e * s0.y;
+    const cx = (d0.x + d1.x + d2.x) / 3;
+    const cy = (d0.y + d1.y + d2.y) / 3;
+    const c0 = expanded(d0, cx, cy);
+    const c1 = expanded(d1, cx, cy);
+    const c2 = expanded(d2, cx, cy);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(c0.x, c0.y);
+    ctx.lineTo(c1.x, c1.y);
+    ctx.lineTo(c2.x, c2.y);
+    ctx.closePath();
+    ctx.clip();
+    ctx.transform(a, b, c, e, f, g);
+    ctx.drawImage(scanSourceCanvas, 0, 0);
+    ctx.restore();
+  };
+  for (let gy = 0; gy < grid; gy += 1) {
+    for (let gx = 0; gx < grid; gx += 1) {
+      const u0 = gx / grid;
+      const u1 = (gx + 1) / grid;
+      const v0 = gy / grid;
+      const v1 = (gy + 1) / grid;
+      const s00 = bilinear(u0, v0);
+      const s10 = bilinear(u1, v0);
+      const s11 = bilinear(u1, v1);
+      const s01 = bilinear(u0, v1);
+      const d00 = { x: u0 * outW, y: v0 * outH };
+      const d10 = { x: u1 * outW, y: v0 * outH };
+      const d11 = { x: u1 * outW, y: v1 * outH };
+      const d01 = { x: u0 * outW, y: v1 * outH };
+      drawTri(s00, s10, s11, d00, d10, d11);
+      drawTri(s00, s11, s01, d00, d11, d01);
+    }
+  }
+  return out;
+}
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve) => {
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => resolve(blob), type, quality);
+      return;
+    }
+    try {
+      resolve(dataUrlToBlob(canvas.toDataURL(type, quality)));
+    } catch (error) {
+      resolve(null);
+    }
+  });
+}
+
+async function useScanPhoto() {
+  if (!scanSourceCanvas || !scanPoints.length) return;
+  if (scanUseBtn) scanUseBtn.disabled = true;
+  try {
+    const output = warpScanToCanvas();
+    const blob = await canvasToBlob(output, 'image/jpeg', 0.92);
+    if (!blob) throw new Error('blob');
+    const file = new File(
+      [blob],
+      `pindaian-${formatDateOnly(startOfToday())}-${Date.now().toString(36)}.jpg`,
+      { type: 'image/jpeg' }
+    );
+    stopScanCamera();
+    if (parseRoute().name === 'scan') location.hash = '#/beranda';
+    openAddDialog();
+    processSelectedAddFile(file);
+  } catch (error) {
+    showToast('Gagal memproses foto. Coba lagi.');
+  } finally {
+    if (scanUseBtn) scanUseBtn.disabled = false;
+  }
+}
+
+if (scanBack) {
+  scanBack.addEventListener('click', () => {
+    stopScanCamera();
+    if (history.length > 1) history.back();
+    else location.hash = '#/beranda';
+  });
+}
+
+if (openScanBtn) {
+  openScanBtn.addEventListener('click', () => {
+    if (addDialog && addDialog.open) addDialog.close();
+    location.hash = '#/pindai';
+  });
+}
+
+if (scanShutterBtn) {
+  scanShutterBtn.addEventListener('click', () => {
+    if (scanMode !== 'capture') return;
+    const canvas = captureScanFrame();
+    if (!canvas) {
+      showToast('Kamera belum siap');
+      return;
+    }
+    scanSourceCanvas = canvas;
+    enterScanEditMode();
+  });
+}
+
+if (scanGalleryBtn && scanGalleryInput) {
+  scanGalleryBtn.addEventListener('click', () => {
+    scanGalleryInput.value = '';
+    scanGalleryInput.click();
+  });
+  scanGalleryInput.addEventListener('change', async () => {
+    const file = scanGalleryInput.files && scanGalleryInput.files[0];
+    if (!file) return;
+    const canvas = await loadImageIntoScan(file);
+    if (!canvas) {
+      showToast('Gagal memuat foto');
+      return;
+    }
+    stopScanCamera();
+    scanCaptureRotation = 0;
+    if (scanVideo) scanVideo.style.transform = '';
+    scanSourceCanvas = canvas;
+    enterScanEditMode();
+  });
+}
+
+if (scanRotateBtn) {
+  scanRotateBtn.addEventListener('click', () => {
+    if (scanMode === 'edit' && scanSourceCanvas) {
+      scanSourceCanvas = rotateCanvas(scanSourceCanvas, 90);
+      const rotated = scanPoints.map((p) => ({ x: 1 - p.y, y: p.x }));
+      scanPoints = [rotated[3], rotated[0], rotated[1], rotated[2]];
+      layoutScanEditCanvases();
+      return;
+    }
+    scanCaptureRotation = (scanCaptureRotation + 90) % 360;
+    applyScanVideoRotation();
+  });
+}
+
+if (scanRetakeBtn) {
+  scanRetakeBtn.addEventListener('click', () => {
+    scanSourceCanvas = null;
+    scanPoints = [];
+    scanCaptureRotation = 0;
+    if (scanVideo) scanVideo.style.transform = '';
+    setScanHint('Arahkan kamera ke dokumen, lalu tekan tombol rana.');
+    setScanCaptureUi();
+    if (scanShutterBtn) scanShutterBtn.disabled = true;
+    startScanCamera();
+  });
+}
+
+if (scanUseBtn) scanUseBtn.addEventListener('click', useScanPhoto);
+
+if (scanOverlayCanvas) {
+  scanOverlayCanvas.addEventListener('pointerdown', (event) => {
+    if (scanMode !== 'edit' || !scanPoints.length) return;
+    const pos = scanPointerPos(event);
+    let nearest = -1;
+    let best = 44;
+    scanPoints.forEach((p, index) => {
+      const dx = p.x * pos.rect.width - pos.px;
+      const dy = p.y * pos.rect.height - pos.py;
+      const dist = Math.hypot(dx, dy);
+      if (dist < best) {
+        best = dist;
+        nearest = index;
+      }
+    });
+    if (nearest < 0) return;
+    scanDragIndex = nearest;
+    try {
+      scanOverlayCanvas.setPointerCapture(event.pointerId);
+    } catch (error) {
+      // abaikan
+    }
+    event.preventDefault();
+  });
+  scanOverlayCanvas.addEventListener('pointermove', (event) => {
+    if (scanDragIndex < 0) return;
+    const pos = scanPointerPos(event);
+    scanPoints[scanDragIndex] = { x: pos.x, y: pos.y };
+    drawScanOverlay();
+    event.preventDefault();
+  });
+  const endScanDrag = (event) => {
+    if (scanDragIndex >= 0) {
+      try {
+        scanOverlayCanvas.releasePointerCapture(event.pointerId);
+      } catch (error) {
+        // abaikan
+      }
+    }
+    scanDragIndex = -1;
+  };
+  scanOverlayCanvas.addEventListener('pointerup', endScanDrag);
+  scanOverlayCanvas.addEventListener('pointercancel', endScanDrag);
+}
+
+window.addEventListener('resize', () => {
+  if (scanMode === 'edit' && scanSourceCanvas && scanEdit && !scanEdit.hidden) {
+    layoutScanEditCanvases();
+  } else if (parseRoute().name === 'scan') {
+    applyScanVideoRotation();
+  }
+});
 
 for (const dialog of [nameDialog, addDialog, reminderDialog, settingsDialog, confirmImportDialog, confirmDeleteDialog, memberDialog, confirmReplaceDialog, confirmAttachDialog, remindDialog, pinDialog, viewDialog, driveCodeDialog, driveOnboardDialog]) {
   dialog.addEventListener('click', (event) => {
